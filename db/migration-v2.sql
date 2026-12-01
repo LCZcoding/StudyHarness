@@ -1,8 +1,8 @@
 -- ============================================================
 -- V2 可批注笔记 · 结构迁移（T001）
 -- 目标库：ai_agent_study（PostgreSQL 16）
--- 执行：psql -h <host> -p 5432 -U postgres -d ai_agent_study -f db/migration-v2.sql
--- 前置：db/schema.sql 已在空库执行过。
+-- 执行：psql -v ON_ERROR_STOP=1 -h <host> -p 5432 -U postgres -d ai_agent_study -f db/migration-v2.sql
+-- 前置：目标库已有 V1 结构。空库直接执行当前 db/schema.sql 即可建成 V2。
 -- 幂等：约束用 DROP IF EXISTS + ADD，列/表/索引用 IF NOT EXISTS，可重复执行。
 -- 兼容性：只放宽 CHECK、加带默认值的列、新建表，不改任何现有行。
 --
@@ -13,7 +13,7 @@
 --       （不扩会让 AiCallRecorder.recordCall 抛 23514）
 --   +   t_annotation：本版唯一新增表
 --
--- schema.sql 里的 CHECK 是列级内联约束，PG 自动命名为
+-- V1 的 CHECK 是列级内联约束，PG 自动命名为
 -- t_message_type_check / t_ai_call_scene_check，故可直接按名 DROP。
 -- ============================================================
 
@@ -59,7 +59,7 @@ CREATE INDEX IF NOT EXISTS idx_annotation_parent
 COMMIT;
 
 -- ============================================================
--- 回滚（仅在没有写入任何批注业务数据前使用）
+-- 回滚（仅在尚未写入笔记、批注或 V2 AI 调用记录时使用）
 -- !! 以下整段被块注释包住，正常执行本文件时不会运行。
 -- !! 需要回滚时：把下面这 10 行单独复制出来、去掉 /* 与 */ 再执行。
 -- ============================================================
