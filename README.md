@@ -110,7 +110,7 @@ Java 21 · Spring Boot 3.4 · Spring AI 1.1 · PostgreSQL + pgvector · Vue 3 + 
 ### PDF / PowerPoint 批注
 
 - 在「资料库 → 导入 PDF / PPT」选择 `.pdf`、`.ppt` 或 `.pptx`，每份最多 20 MB、200 页。
-- 阅读器保留原页预览。
+- 阅读器缓存已生成的预览，并预加载下一页。
 - 在「本页文字」选中片段后可引用提问，也可以用「整页问 AI」或拖动框选图表、公式和扫描内容。回答按页保存，可重新定位引用和编辑。
 - 视觉提问使用 DeepSeek 的 **deepseek-flash**，与文字提问共用 DeepSeek 的 API 地址和密钥。PowerPoint 预览受服务端字体和版式支持影响。
 

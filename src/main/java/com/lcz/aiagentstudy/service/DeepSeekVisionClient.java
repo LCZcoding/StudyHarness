@@ -34,8 +34,8 @@ public class DeepSeekVisionClient {
         client = builder.clone().baseUrl(baseUrl).build();
     }
 
-    public ChatResponse ask(String system, String question, byte[] png) {
-        String image = "data:image/png;base64," + Base64.getEncoder().encodeToString(png);
+    public ChatResponse ask(String system, String question, byte[] jpeg) {
+        String image = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(jpeg);
         var messages = List.of(
                 Map.of("role", "system", "content", system),
                 Map.of("role", "user", "content", List.of(

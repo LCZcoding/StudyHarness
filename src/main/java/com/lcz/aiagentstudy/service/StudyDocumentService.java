@@ -1,5 +1,7 @@
 package com.lcz.aiagentstudy.service;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.lcz.aiagentstudy.exception.BadRequestException;
 import com.lcz.aiagentstudy.exception.ForbiddenException;
 import com.lcz.aiagentstudy.model.StudyDocument;
@@ -30,6 +32,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -41,8 +44,30 @@ public class StudyDocumentService {
     private static final int MAX_FILE_BYTES = 20 * 1024 * 1024;
     private static final int MAX_PAGE_TEXT = 80_000;
     private static final int MAX_IMAGE_SIDE = 1500;
+    private static final Duration CACHE_IDLE_TIMEOUT = Duration.ofMinutes(20);
 
     private final StudyDocumentRepository repository;
+    private final Cache<DocumentKey, Source> sources = Caffeine.newBuilder()
+            .maximumWeight(80L * 1024 * 1024)
+            .weigher((DocumentKey key, Source source) -> source.bytes().length + 512)
+            .expireAfterAccess(CACHE_IDLE_TIMEOUT)
+            .build();
+    private final Cache<PageKey, byte[]> previews = Caffeine.newBuilder()
+            .maximumWeight(48L * 1024 * 1024)
+            .weigher((PageKey key, byte[] png) -> png.length + 256)
+            .expireAfterAccess(CACHE_IDLE_TIMEOUT)
+            .build();
+    private final Cache<PageKey, String> texts = Caffeine.newBuilder()
+            .maximumWeight(8L * 1024 * 1024)
+            .weigher((PageKey key, String text) -> text.length() * 2 + 256)
+            .expireAfterAccess(CACHE_IDLE_TIMEOUT)
+            .build();
+
+    private record DocumentKey(UUID userId, UUID id) {
+    }
+
+    private record PageKey(DocumentKey document, int number) {
+    }
 
     public StudyDocument importFile(UUID userId, String originalFilename, byte[] bytes) {
         String filename = originalFilename == null ? "" : originalFilename.replace('\\', '/');
@@ -59,11 +84,14 @@ public class StudyDocumentService {
             case ".pptx" -> Format.PPTX;
             default -> throw new BadRequestException("只支持 .pdf、.ppt 和 .pptx");
         };
-        int pages = countPages(format, bytes);
+        byte[] prepared = prepareBytes(format, bytes);
+        int pages = countPages(format, prepared);
         if (pages < 1 || pages > MAX_PAGES) {
             throw new BadRequestException("文件须包含 1 至 200 页");
         }
-        return repository.insert(userId, filename, format, pages, bytes);
+        StudyDocument document = repository.insert(userId, filename, format, pages, bytes);
+        sources.put(new DocumentKey(userId, document.id()), new Source(document, prepared));
+        return document;
     }
 
     public List<StudyDocument> list(UUID userId) {
@@ -71,12 +99,21 @@ public class StudyDocumentService {
     }
 
     public StudyDocument requireOwned(UUID userId, UUID id) {
+        Source cached = sources.getIfPresent(new DocumentKey(userId, id));
+        if (cached != null) {
+            return cached.document();
+        }
         return repository.findOwned(userId, id)
                 .orElseThrow(() -> new ForbiddenException("资料不存在或无权访问"));
     }
 
     public String text(UUID userId, UUID id, int page) {
-        Source source = requirePage(userId, id, page);
+        return texts.get(new PageKey(new DocumentKey(userId, id), page), this::extractPageText);
+    }
+
+    private String extractPageText(PageKey key) {
+        Source source = requirePage(key);
+        int page = key.number();
         try {
             String text;
             if (source.document().format() == Format.PDF) {
@@ -99,13 +136,30 @@ public class StudyDocumentService {
         }
     }
 
-    public byte[] preview(UUID userId, UUID id, int page, DocumentAnchor.Region region) {
-        Source source = requirePage(userId, id, page);
+    public byte[] preview(UUID userId, UUID id, int page) {
+        return previews.get(new PageKey(new DocumentKey(userId, id), page), this::renderPreview);
+    }
+
+    public byte[] visionImage(UUID userId, UUID id, int page, DocumentAnchor.Region region) {
+        byte[] png = preview(userId, id, page);
         try {
-            BufferedImage image = render(source, page);
-            try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-                ImageIO.write(region == null ? image : region.crop(image), "png", output);
-                return output.toByteArray();
+            BufferedImage image = ImageIO.read(new ByteArrayInputStream(png));
+            try {
+                return encode(region == null ? image : region.crop(image), "jpeg");
+            } finally {
+                image.flush();
+            }
+        } catch (IOException | RuntimeException e) {
+            throw new BadRequestException("无法读取用于提问的页面图像");
+        }
+    }
+
+    private byte[] renderPreview(PageKey key) {
+        Source source = requirePage(key);
+        try {
+            BufferedImage image = render(source, key.number());
+            try {
+                return encode(image, "png");
             } finally {
                 image.flush();
             }
@@ -114,13 +168,35 @@ public class StudyDocumentService {
         }
     }
 
-    private Source requirePage(UUID userId, UUID id, int page) {
-        Source source = repository.findOwnedSource(userId, id)
-                .orElseThrow(() -> new ForbiddenException("资料不存在或无权访问"));
-        if (page < 1 || page > source.document().pageCount()) {
+    private Source requirePage(PageKey key) {
+        Source source = sources.get(key.document(), document -> {
+            Source stored = repository.findOwnedSource(document.userId(), document.id())
+                    .orElseThrow(() -> new ForbiddenException("资料不存在或无权访问"));
+            return new Source(stored.document(), prepareBytes(stored.document().format(), stored.bytes()));
+        });
+        if (key.number() < 1 || key.number() > source.document().pageCount()) {
             throw new BadRequestException("页码超出资料范围");
         }
         return source;
+    }
+
+    private static byte[] encode(BufferedImage image, String format) throws IOException {
+        var output = new ByteArrayOutputStream();
+        if (!ImageIO.write(image, format, output)) {
+            throw new IOException("Unsupported image format " + format);
+        }
+        return output.toByteArray();
+    }
+
+    private static byte[] prepareBytes(Format format, byte[] bytes) {
+        if (format != Format.PPTX) {
+            return bytes;
+        }
+        try {
+            return PowerPointArchive.forReading(bytes);
+        } catch (IOException e) {
+            throw new BadRequestException("PPTX 解析失败，请确认格式正确且文件未加密");
+        }
     }
 
     private static int countPages(Format format, byte[] bytes) {
@@ -144,7 +220,7 @@ public class StudyDocumentService {
     }
 
     private static SlideShow<?, ?> openSlides(Format format, byte[] bytes) throws IOException {
-        var input = new ByteArrayInputStream(format == Format.PPTX ? PowerPointArchive.forReading(bytes) : bytes);
+        var input = new ByteArrayInputStream(bytes);
         return format == Format.PPT ? new HSLFSlideShow(input) : new XMLSlideShow(input);
     }
 

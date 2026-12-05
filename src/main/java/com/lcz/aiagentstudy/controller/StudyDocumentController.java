@@ -51,7 +51,7 @@ public class StudyDocumentController {
 
     @GetMapping("/{id}/pages/{page}/preview")
     public ResponseEntity<byte[]> preview(@PathVariable UUID id, @PathVariable int page, HttpServletRequest request) {
-        byte[] image = documentService.preview(currentUserResolver.requireUserId(request), id, page, null);
+        byte[] image = documentService.preview(currentUserResolver.requireUserId(request), id, page);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.IMAGE_PNG).body(image);
     }
 }

@@ -14,7 +14,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 class DeepSeekVisionClientTest {
     @Test
-    void sendsPngAndQuestionToConfiguredDeepSeekChatEndpoint() {
+    void sendsJpegAndQuestionToConfiguredDeepSeekChatEndpoint() {
         var builder = RestClient.builder();
         var server = MockRestServiceServer.bindTo(builder).build();
         var connection = new DeepSeekConnectionProperties();
@@ -33,7 +33,7 @@ class DeepSeekVisionClientTest {
                 .andExpect(jsonPath("$.messages[0].role").value("system"))
                 .andExpect(jsonPath("$.messages[1].content[0].text").value("图里写了什么？"))
                 .andExpect(jsonPath("$.messages[1].content[1].type").value("image_url"))
-                .andExpect(jsonPath("$.messages[1].content[1].image_url.url").value("data:image/png;base64,AQID"))
+                .andExpect(jsonPath("$.messages[1].content[1].image_url.url").value("data:image/jpeg;base64,AQID"))
                 .andRespond(withSuccess("""
                         {"choices":[{"message":{"role":"assistant","content":"图里写着 123。"}}],
                          "usage":{"prompt_tokens":120,"completion_tokens":7,"total_tokens":127}}

@@ -139,6 +139,31 @@ const annotations = ref([])
 const annotationError = ref('')
 const annotationsLoading = ref(false)
 let annotationRequest = 0
+const previews = new Map()
+const PAGE_CACHE_SIZE = 8
+
+function loadPreview(documentId, number) {
+  const hit = previews.get(number)
+  if (hit) {
+    previews.delete(number)
+    previews.set(number, hit)
+    return hit.promise
+  }
+
+  const controller = new AbortController()
+  const entry = { controller, promise: null }
+  entry.promise = getStudyPagePreview(documentId, number, controller.signal).catch(error => {
+    if (previews.get(number) === entry) previews.delete(number)
+    throw error
+  })
+  previews.set(number, entry)
+  if (previews.size > PAGE_CACHE_SIZE) {
+    const [page, oldest] = previews.entries().next().value
+    previews.delete(page)
+    oldest.controller.abort()
+  }
+  return entry.promise
+}
 
 const pageOf = (note) => Number(/^p-(\d+)(?:-|$)/.exec(note.blockKey)?.[1])
 const textOffsetOf = (note) => Number(/^p-\d+-t-(\d+)$/.exec(note.blockKey)?.[1])
@@ -174,7 +199,11 @@ const shownRegion = computed(() => {
 
 watch(id, async (documentId, _, onCleanup) => {
   let current = true
-  onCleanup(() => { current = false })
+  onCleanup(() => {
+    current = false
+    for (const entry of previews.values()) entry.controller.abort()
+    previews.clear()
+  })
   detail.value = null
   detailError.value = ''
   annotations.value = []
@@ -205,8 +234,12 @@ watch([() => detail.value?.id, page], ([documentId, number], _, onCleanup) => {
   question.value = ''
   clearChoice()
   if (!documentId) return
-  getStudyPagePreview(documentId, number, signal).then(blob => {
-    if (!signal.aborted) previewUrl.value = URL.createObjectURL(blob)
+  loadPreview(documentId, number).then(blob => {
+    if (signal.aborted) return
+    previewUrl.value = URL.createObjectURL(blob)
+    if (number < detail.value?.pageCount) {
+      loadPreview(documentId, number + 1).catch(() => {})
+    }
   }).catch(e => {
     if (!signal.aborted && !redirectOn401(e, router, route)) {
       previewError.value = '这一页无法预览。可尝试重新加载文档。'

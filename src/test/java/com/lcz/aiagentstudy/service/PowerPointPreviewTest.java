@@ -37,7 +37,7 @@ class PowerPointPreviewTest {
         var source = new StudyDocumentRepository.Source(document, deck(format));
         when(repository.findOwnedSource(userId, id)).thenReturn(Optional.of(source));
 
-        byte[] bytes = new StudyDocumentService(repository).preview(userId, id, 1, null);
+        byte[] bytes = new StudyDocumentService(repository).preview(userId, id, 1);
         BufferedImage preview = ImageIO.read(new ByteArrayInputStream(bytes));
         assertThat(preview.getRGB(60, 90)).isEqualTo(Color.RED.getRGB());
         assertThat(preview.getRGB(240, 90)).isEqualTo(Color.BLUE.getRGB());

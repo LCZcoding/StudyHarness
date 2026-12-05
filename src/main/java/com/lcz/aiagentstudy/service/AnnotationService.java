@@ -135,7 +135,7 @@ public class AnnotationService {
             DocumentAnchor anchor = DocumentAnchor.parse(blockKey);
             if (anchor.textOffset() == null) {
                 quote = anchor.region() == null ? "整页图像" : "框选图像";
-                byte[] preview = documentService.preview(userId, id, anchor.page(), anchor.region());
+                byte[] preview = documentService.visionImage(userId, id, anchor.page(), anchor.region());
                 answer = callModel(userId, "ANNOTATION_VISION", EXPLAIN_DOCUMENT_SYSTEM,
                         "请根据第 " + anchor.page() + " 页的" + quote + "回答。\n\n【问题】\n" + req.question(),
                         preview);
@@ -157,10 +157,9 @@ public class AnnotationService {
             answer = callModel(userId, "ANNOTATION_CHILD", EXPLAIN_CHILD_SYSTEM,
                     buildChildUserMessage(parent, ancestors, quote, req.question()), null);
         }
-        long id = annotationRepository.insert(userId, new AnnotationRepository.NewAnnotation(
+        return annotationRepository.insertReturning(userId, new AnnotationRepository.NewAnnotation(
                 req.targetType(), req.targetId(), parentId, blockKey,
-                quote, req.question(), answer));
-        return annotationRepository.findById(id).orElseThrow().toRow();
+                quote, req.question(), answer)).toRow();
     }
 
     /** #6 只改答案。归属校验在前，quote/question 永不可改。 */
