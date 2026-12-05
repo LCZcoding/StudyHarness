@@ -1,5 +1,6 @@
 package com.lcz.aiagentstudy.service;
 
+import com.lcz.aiagentstudy.exception.BadRequestException;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
 import org.springframework.ai.chat.metadata.DefaultUsage;
@@ -45,7 +46,7 @@ public class DeepSeekVisionClient {
                 "model", MODEL,
                 "messages", messages,
                 "thinking", Map.of("type", "disabled"),
-                "max_tokens", 512);
+                "max_tokens", 2048);
 
         DeepSeekApi.ChatCompletion completion = client.post().uri(completionsPath)
                 .headers(headers -> headers.setBearerAuth(apiKey))
@@ -57,7 +58,11 @@ public class DeepSeekVisionClient {
                 || completion.choices().getFirst().message() == null) {
             throw new IllegalStateException("DeepSeek 未返回视觉批注");
         }
-        String answer = completion.choices().getFirst().message().content();
+        var choice = completion.choices().getFirst();
+        if (choice.finishReason() == DeepSeekApi.ChatCompletionFinishReason.LENGTH) {
+            throw new BadRequestException("回答达到了模型输出上限，请缩小问题范围后重试");
+        }
+        String answer = choice.message().content();
         if (!StringUtils.hasText(answer)) {
             throw new IllegalStateException("DeepSeek 未返回视觉批注");
         }

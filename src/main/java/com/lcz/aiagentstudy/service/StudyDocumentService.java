@@ -20,6 +20,7 @@ import org.apache.poi.sl.usermodel.Shape;
 import org.apache.poi.sl.usermodel.SlideShow;
 import org.apache.poi.sl.usermodel.TextParagraph;
 import org.apache.poi.sl.usermodel.TextRun;
+import org.apache.poi.xslf.usermodel.XSLFSlide;
 import org.apache.poi.xslf.usermodel.XMLSlideShow;
 import org.springframework.stereotype.Service;
 
@@ -254,7 +255,11 @@ public class StudyDocumentService {
                 graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
                 graphics.setRenderingHint(Drawable.DRAW_FACTORY, new PowerPointDrawFactory());
                 graphics.scale(scale, scale);
-                slides.getSlides().get(index).draw(graphics);
+                var slide = slides.getSlides().get(index);
+                if (slide instanceof XSLFSlide pptxSlide) {
+                    PowerPointFormulaPreview.apply(pptxSlide);
+                }
+                slide.draw(graphics);
                 return image;
             } finally {
                 graphics.dispose();

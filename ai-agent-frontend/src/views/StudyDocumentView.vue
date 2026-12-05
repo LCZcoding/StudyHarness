@@ -92,7 +92,9 @@
               type="button" class="text-action locate" :aria-pressed="activeAnnotation?.id === note.id"
               @click="locate(note)"
             >{{ Number.isInteger(textOffsetOf(note)) ? '定位文字' : '定位选区' }}</button>
-            <AnnotationCard :annotation="note" @changed="loadAnnotations" @error="annotationError = $event" />
+            <AnnotationCard :annotation="note" :answer-limit="16000" @changed="loadAnnotations" @error="annotationError = $event">
+              <template #answer><DocumentAnnotationAnswer :text="note.answer" /></template>
+            </AnnotationCard>
           </div>
         </section>
       </aside>
@@ -104,6 +106,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AnnotationCard from '../components/AnnotationCard.vue'
+import DocumentAnnotationAnswer from '../components/DocumentAnnotationAnswer.vue'
 import StudyPagePreview from '../components/StudyPagePreview.vue'
 import { getStudyDocument, getStudyPagePreview, getStudyPageText } from '../api/studyDocuments.js'
 import { ask, get as getAnnotations } from '../api/annotations.js'

@@ -7,6 +7,7 @@ import org.apache.poi.hslf.usermodel.HSLFSlideShow;
 import org.apache.poi.sl.usermodel.PictureData;
 import org.apache.poi.sl.usermodel.SlideShow;
 import org.apache.poi.xslf.usermodel.XMLSlideShow;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -18,12 +19,18 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class PowerPointPreviewTest {
@@ -43,6 +50,54 @@ class PowerPointPreviewTest {
         assertThat(preview.getRGB(240, 90)).isEqualTo(Color.BLUE.getRGB());
         assertThat(preview.getRGB(60, 210)).isEqualTo(Color.BLUE.getRGB());
         assertThat(preview.getRGB(240, 210)).isEqualTo(Color.RED.getRGB());
+    }
+
+    @Test
+    void drawsEmbeddedFormulaFallbackAndReusesDocumentAcrossPreviewTextAndCrop() throws IOException {
+        var userId = UUID.randomUUID();
+        var id = UUID.randomUUID();
+        var repository = mock(StudyDocumentRepository.class);
+        var document = new StudyDocument(id, "formula.pptx", Format.PPTX, 1, OffsetDateTime.now());
+        var source = new StudyDocumentRepository.Source(document, withFormulaFallback(deck(Format.PPTX)));
+        when(repository.findOwnedSource(userId, id)).thenReturn(Optional.of(source));
+        var service = new StudyDocumentService(repository);
+
+        service.text(userId, id, 1);
+        BufferedImage preview = ImageIO.read(new ByteArrayInputStream(service.preview(userId, id, 1)));
+        assertThat(preview.getRGB(60, 90)).isEqualTo(Color.RED.getRGB());
+        assertThat(preview.getRGB(240, 90)).isEqualTo(Color.BLUE.getRGB());
+
+        byte[] crop = service.visionImage(userId, id, 1, new DocumentAnchor.Region(100, 200, 300, 200));
+        assertThat(ImageIO.read(new ByteArrayInputStream(crop)).getWidth()).isEqualTo(90);
+        verify(repository).findOwnedSource(userId, id);
+    }
+
+    private static byte[] withFormulaFallback(byte[] source) throws IOException {
+        var result = new ByteArrayOutputStream();
+        try (var input = new ZipInputStream(new ByteArrayInputStream(source));
+             var output = new ZipOutputStream(result)) {
+            for (ZipEntry entry; (entry = input.getNextEntry()) != null; ) {
+                output.putNextEntry(new ZipEntry(entry.getName()));
+                byte[] bytes = input.readAllBytes();
+                if ("ppt/slides/slide1.xml".equals(entry.getName())) {
+                    String xml = new String(bytes, StandardCharsets.UTF_8);
+                    var picture = Pattern.compile("<p:pic>.*?</p:pic>", Pattern.DOTALL).matcher(xml);
+                    assertThat(picture.find()).isTrue();
+                    String alternate = """
+                            <mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                                     xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+                              <mc:Choice Requires="m"><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></mc:Choice>
+                              <mc:Fallback>%s</mc:Fallback>
+                            </mc:AlternateContent>
+                            """.formatted(picture.group());
+                    bytes = (xml.substring(0, picture.start()) + alternate + xml.substring(picture.end()))
+                            .getBytes(StandardCharsets.UTF_8);
+                }
+                output.write(bytes);
+                output.closeEntry();
+            }
+        }
+        return result.toByteArray();
     }
 
     private static byte[] deck(Format format) throws IOException {
