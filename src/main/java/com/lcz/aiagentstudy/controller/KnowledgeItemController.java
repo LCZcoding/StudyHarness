@@ -1,5 +1,6 @@
 package com.lcz.aiagentstudy.controller;
 
+import com.lcz.aiagentstudy.exception.BadRequestException;
 import com.lcz.aiagentstudy.model.KnowledgeItemRow;
 import com.lcz.aiagentstudy.service.DocumentTextExtractor;
 import com.lcz.aiagentstudy.service.KnowledgeService;
@@ -23,6 +24,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class KnowledgeItemController {
     private static final int PREVIEW_CHARS = 200;
+    private static final long MAX_UPLOAD_BYTES = 5L * 1024 * 1024;
 
     private final CurrentUserResolver currentUserResolver;
     private final KnowledgeService knowledgeService;
@@ -70,6 +72,9 @@ public class KnowledgeItemController {
 
         UUID userId = currentUserResolver.requireUserId(request);
 
+        if (file.getSize() > MAX_UPLOAD_BYTES) {
+            throw new BadRequestException("章节资料文件请控制在 5 MB 以内");
+        }
         String filename = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
         // 文件转文本、扩展名、空文本、超长三处拒绝都在这里抛 BadRequestException（-> 400）
         String content = documentTextExtractor.extract(filename, file.getBytes());

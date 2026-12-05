@@ -253,6 +253,10 @@ V3 全量建库脚本为 [`db/schema.sql`](./db/schema.sql)，包含 12 张业�
 | POST | `/knowledge-items` | 粘贴文本入库，`{title, content}` |
 | POST | `/knowledge-items/upload` | 上传 `.md` / `.txt` / `.pdf`（multipart） |
 | GET | `/knowledge-items/{id}` | 单章详情（正文 + 摘要 + 状态） |
+| POST | `/study-documents` | 导入原页文档（multipart 字段 `file`） |
+| GET | `/study-documents` / `/study-documents/{id}` | 当前用户的文档列表和详情 |
+| GET | `/study-documents/{id}/pages/{page}/text` | 提取指定页文字，页码从 1 开始 |
+| GET | `/study-documents/{id}/pages/{page}/preview` | 获取指定页 PNG 预览 |
 | POST | `/quiz/generate` | 按章节出题 `{knowledgeItemId}`；有未答完轮次时幂等返回原会话 |
 | GET | `/quiz/conversations/{id}` | 整轮题面 + 每题状态（判分、剩余次数、求助标记） |
 | POST | `/quiz/{questionId}/attempt` | 提交作答 `{answer}`；第 3 次提交返回 400 |

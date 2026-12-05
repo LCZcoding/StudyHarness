@@ -11,8 +11,8 @@ spring:
 
   servlet:
     multipart:
-      max-file-size: 5MB       # PDF 带图很容易上 MB，100KB 会连正常讲义都传不进来
-      max-request-size: 6MB
+      max-file-size: 20MB
+      max-request-size: 21MB  # 给 multipart 分段头、边界和其他字段留余量
 #        sse:
 #          connections:
 #            server1:
