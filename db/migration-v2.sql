@@ -2,7 +2,7 @@
 -- V2 可批注笔记 · 结构迁移（T001）
 -- 目标库：ai_agent_study（PostgreSQL 16）
 -- 执行：psql -v ON_ERROR_STOP=1 -h <host> -p 5432 -U postgres -d ai_agent_study -f db/migration-v2.sql
--- 前置：目标库已有 V1 结构。空库直接执行当前 db/schema.sql 即可建成 V2。
+-- 前置：目标库已有 V1 结构。空库直接执行当前 db/schema.sql。
 -- 幂等：约束用 DROP IF EXISTS + ADD，列/表/索引用 IF NOT EXISTS，可重复执行。
 -- 兼容性：只放宽 CHECK、加带默认值的列、新建表，不改任何现有行。
 --

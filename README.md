@@ -213,12 +213,13 @@ Vue 3 (5173)
 | `t_review_schedule` | 复习排期 | `stage ∈ 1 / 3 / 7`，`status ∈ PENDING / DONE` |
 | `t_help_turn` | 求助问答 | 按 `question_id` 回放，`role ∈ USER / ASSISTANT` |
 | `t_ai_call` | 调用观测 | 场景 / 延迟 / 首 token / token 用量 / 成败 |
-| `t_annotation` | 批注 | 关联章节或笔记，子批注通过 `parent_id` 关联上级批注 |
+| `t_annotation` | 批注 | 关联章节、笔记或导入文档。文档批注的锚点包含页码和框选位置 |
+| `t_study_document` | 原页资料 | 保存用户所属的 PDF 或 PowerPoint 原文件和页数 |
 | `vector_store` | RAG 向量 | Spring AI 自动建表，metadata 带 `userId`、`title`、`knowledgeItemId`、`chunkSeq` |
 
 `t_conversation.mode` 是两条链路的分界线：`FREE_CHAT` 服务于链路 A，`SELF_TEST` / `REVIEW` 服务于链路 B，`PRACTICE` 是两者之间的回流。
 
-V2 全量建库脚本为 [`db/schema.sql`](./db/schema.sql)，包含 11 张业务表和 11 条显式索引。
+V3 全量建库脚本为 [`db/schema.sql`](./db/schema.sql)，包含 12 张业务表。
 
 ---
 
@@ -315,10 +316,16 @@ createdb ai_agent_study
 psql -v ON_ERROR_STOP=1 -d ai_agent_study -f db/schema.sql
 ```
 
-已有 V1 数据库时，执行 [`db/migration-v2.sql`](./db/migration-v2.sql) 升级：
+已有 V1 数据库时，先执行 [`db/migration-v2.sql`](./db/migration-v2.sql)。
 
 ```bash
 psql -v ON_ERROR_STOP=1 -d ai_agent_study -f db/migration-v2.sql
+```
+
+已有 V2 数据库时，执行 [`db/migration-v3.sql`](./db/migration-v3.sql) 启用 PDF / PowerPoint 批注。
+
+```bash
+psql -v ON_ERROR_STOP=1 -d ai_agent_study -f db/migration-v3.sql
 ```
 
 `vector_store` 表由 Spring AI 在启动时自动创建（`initializeSchema(true)`），无需手工建。
