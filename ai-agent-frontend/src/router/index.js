@@ -58,6 +58,12 @@ const routes = [
         meta: { requiresAuth: true }
       },
       {
+        path: 'materials/documents/:documentId',
+        name: 'study-document',
+        component: () => import('../views/StudyDocumentView.vue'),
+        meta: { requiresAuth: true }
+      },
+      {
         // 章节阅读页：知识单元是章节，id 用 knowledgeItemId
         path: 'materials/:knowledgeItemId',
         name: 'section-read',

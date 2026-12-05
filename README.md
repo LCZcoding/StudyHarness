@@ -107,6 +107,13 @@ Java 21 · Spring Boot 3.4 · Spring AI 1.1 · PostgreSQL + pgvector · Vue 3 + 
 </tr>
 </table>
 
+### PDF / PowerPoint 批注
+
+- 在「资料库 → 导入 PDF / PPT」选择 `.pdf`、`.ppt` 或 `.pptx`，每份最多 20 MB、200 页。
+- 阅读器保留原页预览。
+- 在「本页文字」选中片段后可引用提问，也可以用「整页问 AI」或拖动框选图表、公式和扫描内容。回答按页保存，可重新定位引用和编辑。
+- 视觉提问使用 DeepSeek 的 **deepseek-flash**，与文字提问共用 DeepSeek 的 API 地址和密钥。PowerPoint 预览受服务端字体和版式支持影响。
+
 ### 出题与判分
 
 - 每章 3 道题，至少 1 道 `EXPLAIN`；`FACT` 考事实，`EXPLAIN` 考「讲清楚」
@@ -422,6 +429,7 @@ curl -b cookie.txt "http://localhost:8123/api/metrics/summary?days=7"
 | `/guide` | 对话页 | A | 左侧会话列表 + 聊天区；三个开关在输入框左侧；AI 回答平铺不带气泡 |
 | `/guide/:conversationId` | 对话页 | A | 直接打开指定会话，刷新后停在同一会话 |
 | `/materials` | 资料库 | B | 文档分组、章节三态、上传与粘贴 |
+| `/materials/documents/:documentId` | 原页阅读 | B | 逐页预览、文字引用、整页或框选批注 |
 | `/materials/:id` | 章节阅读 | B | 正文 + 上/下一章 + 去测验 |
 | `/quiz/:conversationId` | 测验页 | B | 题面、作答、判分、求助抽屉、补讲、跳过 |
 | `/todo` | 待办 | B | 复习 / 补讲 / 未测三类 |
