@@ -24,8 +24,8 @@ class AnnotationRowTest {
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
     @Test
-    void targetType_onlySectionAndNote_invalidValueRejected() {
-        assertThat(TargetType.values()).containsExactly(TargetType.SECTION, TargetType.NOTE);
+    void targetType_supportsSectionNoteAndDocument_invalidValueRejected() {
+        assertThat(TargetType.values()).containsExactly(TargetType.SECTION, TargetType.NOTE, TargetType.DOCUMENT);
 
         assertThatThrownBy(() -> mapper.readValue("\"BLOCK\"", TargetType.class))
                 .isInstanceOf(Exception.class);
