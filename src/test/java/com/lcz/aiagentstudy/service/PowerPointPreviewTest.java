@@ -52,6 +52,51 @@ class PowerPointPreviewTest {
         assertThat(preview.getRGB(240, 210)).isEqualTo(Color.RED.getRGB());
     }
 
+    @ParameterizedTest
+    @EnumSource(value = Format.class, names = {"PPT", "PPTX"})
+    void keepsLastLineOfOverflowingTextInsideTheSlide(Format format) throws IOException {
+        var userId = UUID.randomUUID();
+        var id = UUID.randomUUID();
+        var repository = mock(StudyDocumentRepository.class);
+        var document = new StudyDocument(id, "overflow", format, 1, OffsetDateTime.now());
+        try (SlideShow<?, ?> slides = format == Format.PPT ? new HSLFSlideShow() : new XMLSlideShow()) {
+            slides.setPageSize(new Dimension(200, 130));
+            var box = slides.createSlide().createTextBox();
+            box.setAnchor(new Rectangle2D.Double(10, 25, 180, 95));
+            for (int line = 1; line <= 5; line++) {
+                var run = box.appendText(line == 5 ? "Final line" : "Earlier line", line > 1);
+                run.setFontFamily("SansSerif");
+                run.setFontSize(18.0);
+                if (line == 5) {
+                    run.setFontColor(Color.RED);
+                }
+            }
+            box.getTextParagraphs().forEach(paragraph -> {
+                paragraph.setLineSpacing(160.0);
+                paragraph.setSpaceBefore(-3.0);
+            });
+            var output = new ByteArrayOutputStream();
+            slides.write(output);
+            var source = new StudyDocumentRepository.Source(document, output.toByteArray());
+            when(repository.findOwnedSource(userId, id)).thenReturn(Optional.of(source));
+        }
+
+        byte[] bytes = new StudyDocumentService(repository).preview(userId, id, 1);
+        BufferedImage preview = ImageIO.read(new ByteArrayInputStream(bytes));
+        assertThat(preview.getHeight()).isEqualTo(390);
+        int lastLinePixels = 0;
+        for (int y = 0; y < preview.getHeight(); y++) {
+            for (int x = 0; x < preview.getWidth(); x++) {
+                int rgb = preview.getRGB(x, y);
+                if ((rgb & 0xFF0000) >= 0xC00000 && (rgb & 0x00FFFF) <= 0x4040) {
+                    assertThat(y).isLessThan(360);
+                    lastLinePixels++;
+                }
+            }
+        }
+        assertThat(lastLinePixels).isGreaterThan(100);
+    }
+
     @Test
     void drawsEmbeddedFormulaFallbackAndReusesDocumentAcrossPreviewTextAndCrop() throws IOException {
         var userId = UUID.randomUUID();

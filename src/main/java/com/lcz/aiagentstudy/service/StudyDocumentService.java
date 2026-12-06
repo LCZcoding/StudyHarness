@@ -259,6 +259,7 @@ public class StudyDocumentService {
                 if (slide instanceof XSLFSlide pptxSlide) {
                     PowerPointFormulaPreview.apply(pptxSlide);
                 }
+                PowerPointTextFit.apply(slide, graphics, size.height);
                 slide.draw(graphics);
                 return image;
             } finally {
