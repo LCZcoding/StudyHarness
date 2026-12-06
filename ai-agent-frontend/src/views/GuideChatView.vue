@@ -140,7 +140,7 @@ import ChatRoom from '../components/ChatRoom.vue'
 import { createConversation, listConversations, listMessages } from '../api/conversation.js'
 import { createItem, listDocuments } from '../api/knowledge.js'
 import { generate as generateQuiz } from '../api/quiz.js'
-import { messageOf } from '../utils/apiError.js'
+import { messageOf, redirectOn401 } from '../utils/apiError.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -159,22 +159,12 @@ const conversations = ref([])
 const listLoading = ref(true)
 const listError = ref('')
 
-// 401 统一处理：会话相关接口都要登录，被踢回登录页
-// 带上 redirect：否则服务端 session 过期时，用户登录完会掉回首页，得自己再点一次进来
-function toLoginIfUnauthorized(e) {
-  if (e.response?.status === 401) {
-    router.push({ name: 'login', query: { redirect: route.fullPath } })
-    return true
-  }
-  return false
-}
-
 async function loadConversations() {
   try {
     const data = await listConversations()
     conversations.value = data.conversations
   } catch (e) {
-    if (toLoginIfUnauthorized(e)) return
+    if (redirectOn401(e, router, route)) return
     listError.value = e.response?.data?.message || '加载失败，请稍后重试'
   } finally {
     // 成功、失败都要关掉「加载中…」；写进 try 的话，请求失败会永远卡在加载态
@@ -187,7 +177,7 @@ async function loadMessages(id) {
     const data = await listMessages(id)
     historyMessages.value = data.messages
   } catch (e) {
-    if (toLoginIfUnauthorized(e)) return
+    if (redirectOn401(e, router, route)) return
     historyMessages.value = []
   }
 }
@@ -221,7 +211,7 @@ async function ensureChatId() {
     return chatId.value
   } catch (e) {
     // 401 说明登录已失效：转去登录页，并把原因回给 ChatRoom 显示在气泡里
-    if (toLoginIfUnauthorized(e)) throw new Error('登录已失效，请重新登录')
+    if (redirectOn401(e, router, route)) throw new Error('登录已失效，请重新登录')
     throw e
   }
 }
@@ -295,7 +285,7 @@ async function makeQuiz() {
     const quiz = await generateQuiz(target.knowledgeItemId)
     router.push({ name: 'quiz', params: { conversationId: quiz.conversationId } })
   } catch (e) {
-    if (toLoginIfUnauthorized(e)) return
+    if (redirectOn401(e, router, route)) return
     showMakeError(messageOf(e, '整理失败，请稍后重试'))
   } finally {
     makeBusy.value = false

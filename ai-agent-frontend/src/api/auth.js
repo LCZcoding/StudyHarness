@@ -1,9 +1,9 @@
-import request from './request'
+import request from './request.js'
 
 /**
  * 登录
  * POST /api/auth/login  body: { username, password }
- * 成功：200 { userId }，同时服务端通过 Set-Cookie 下发 JSESSIONID（登录态就存在这个 Cookie 里）
+ * 成功：200 { userId, username }，同时服务端通过 Set-Cookie 下发 JSESSIONID
  * 失败：401 { message: "用户名或密码错误" }
  */
 export const login = (username, password) =>
@@ -12,11 +12,13 @@ export const login = (username, password) =>
 /**
  * 注册
  * POST /api/auth/register  body: { username, password }
- * 成功：201 { userId }，服务端同时写入 session（注册即登录，不用再调一次登录）
+ * 成功：201 { userId, username }，服务端同时写入 session（注册即登录，不用再调一次登录）
  * 失败：400 { message: "用户名已被占用" } / 400 { message: "用户名需 2~50 个字符" }
  */
 export const register = (username, password) =>
   request.post('/auth/register', { username, password })
+
+export const getSession = () => request.get('/auth/session')
 
 /**
  * 登出

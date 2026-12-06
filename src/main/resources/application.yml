@@ -28,6 +28,13 @@ server:
   port: 8123
   servlet:
     context-path: /api
+    session:
+      timeout: 15d
+      tracking-modes: cookie
+      cookie:
+        max-age: ${server.servlet.session.timeout}
+        http-only: true
+        same-site: lax
 # springdoc-openapi配置
 springdoc:
   swagger-ui:

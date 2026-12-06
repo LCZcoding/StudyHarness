@@ -1,29 +1,41 @@
 import { ref } from 'vue'
+import { getSession } from '../api/auth.js'
 
-// JSESSIONID 是 HttpOnly Cookie，JS 读不到；而且"有 Cookie ≠ 已登录"
-// （未登录请求也会被 Spring 发一个空会话）。所以登录态由前端用一个显式标记记住，
-// 写进 localStorage，刷新后仍然有效。
+// 本地缓存用于会话检查暂时失败时保留当前界面，实际登录态由服务端确认。
 const AUTH_KEY = 'ai-agent-auth'
-
-// 用户名只用于界面展示"我是谁"，不参与任何身份判定 —— 身份权威仍在服务端 session 里。
-// 所以它只是一份可随时丢弃的显示缓存，丢了也不影响鉴权。
 const USERNAME_KEY = 'ai-agent-username'
+const storage = typeof window === 'undefined' ? null : window.localStorage
 
-export const isAuthenticated = ref(localStorage.getItem(AUTH_KEY) === '1')
+export const isAuthenticated = ref(storage?.getItem(AUTH_KEY) === '1')
 
-export const currentUsername = ref(localStorage.getItem(USERNAME_KEY) || '')
+export const currentUsername = ref(storage?.getItem(USERNAME_KEY) || '')
+
+let sessionCheck
+
+export function restoreAuth() {
+  sessionCheck ??= getSession().then((session) => {
+    if (session?.userId) setAuth(session.username)
+  }).catch((error) => {
+    if (error.response?.status === 401) {
+      clearAuth()
+    } else {
+      // 请求失败可能只是暂时断网，在下次导航时重试。
+      sessionCheck = undefined
+    }
+  })
+  return sessionCheck
+}
 
 export function setAuth(username) {
-  localStorage.setItem(AUTH_KEY, '1')
-  localStorage.setItem(USERNAME_KEY, username || '')
+  storage?.setItem(AUTH_KEY, '1')
+  storage?.setItem(USERNAME_KEY, username || '')
   currentUsername.value = username || ''
   isAuthenticated.value = true
 }
 
-// setAuth 的撤销出口：登出时调用
 export function clearAuth() {
-  localStorage.removeItem(AUTH_KEY)
-  localStorage.removeItem(USERNAME_KEY)
+  storage?.removeItem(AUTH_KEY)
+  storage?.removeItem(USERNAME_KEY)
   currentUsername.value = ''
   isAuthenticated.value = false
 }
