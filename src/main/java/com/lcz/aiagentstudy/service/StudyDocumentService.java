@@ -70,7 +70,7 @@ public class StudyDocumentService {
     private record PageKey(DocumentKey document, int number) {
     }
 
-    public StudyDocument importFile(UUID userId, String originalFilename, byte[] bytes) {
+    public StudyDocument importFile(UUID userId, String originalFilename, byte[] bytes, UUID folderId) {
         String filename = originalFilename == null ? "" : originalFilename.replace('\\', '/');
         filename = filename.substring(filename.lastIndexOf('/') + 1).strip();
         if (filename.length() > 255 || filename.codePoints().anyMatch(Character::isISOControl)) {
@@ -90,7 +90,7 @@ public class StudyDocumentService {
         if (pages < 1 || pages > MAX_PAGES) {
             throw new BadRequestException("文件须包含 1 至 200 页");
         }
-        StudyDocument document = repository.insert(userId, filename, format, pages, bytes);
+        StudyDocument document = repository.insert(userId, filename, format, pages, bytes, folderId);
         sources.put(new DocumentKey(userId, document.id()), new Source(document, prepared));
         return document;
     }
@@ -100,12 +100,14 @@ public class StudyDocumentService {
     }
 
     public StudyDocument requireOwned(UUID userId, UUID id) {
-        Source cached = sources.getIfPresent(new DocumentKey(userId, id));
-        if (cached != null) {
-            return cached.document();
-        }
         return repository.findOwned(userId, id)
                 .orElseThrow(() -> new ForbiddenException("资料不存在或无权访问"));
+    }
+
+    public void move(UUID userId, UUID id, UUID folderId) {
+        if (!repository.move(userId, id, folderId)) {
+            throw new ForbiddenException("资料不存在或无权访问");
+        }
     }
 
     public String text(UUID userId, UUID id, int page) {

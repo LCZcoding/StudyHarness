@@ -2,7 +2,7 @@
   <div class="document-reader">
     <header class="reader-head">
       <div class="document-heading">
-        <RouterLink class="back" :to="{ name: 'materials' }">← 资料库</RouterLink>
+        <RouterLink class="back" :to="{ name: 'materials', query: { folder: route.query.folder } }">← 资料库</RouterLink>
         <h1>{{ detail?.filename || '文档阅读' }}</h1>
       </div>
       <nav v-if="detail" class="pagination" aria-label="文档页码">
