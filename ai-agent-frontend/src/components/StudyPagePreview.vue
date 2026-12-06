@@ -9,20 +9,30 @@
     @lostpointercapture="cancel"
   >
     <img :src="src" :alt="label" draggable="false" />
+    <StudyPageTextLayer
+      v-if="!selecting && textBoxes.length" :boxes="textBoxes" :text="pageText" :range="textRange"
+      :disabled="textSelectionDisabled" @selection="emit('text-selection', $event)"
+    />
     <div v-if="visibleRegion" class="region" :style="regionStyle" aria-hidden="true"></div>
+    <slot />
   </div>
 </template>
 
 <script setup>
 import { computed, ref, watch } from 'vue'
+import StudyPageTextLayer from './StudyPageTextLayer.vue'
 
 const props = defineProps({
   src: { type: String, required: true },
   label: { type: String, required: true },
   selecting: Boolean,
-  region: { type: Object, default: null }
+  region: { type: Object, default: null },
+  textBoxes: { type: Array, default: () => [] },
+  pageText: { type: String, default: '' },
+  textRange: { type: Object, default: null },
+  textSelectionDisabled: Boolean
 })
-const emit = defineEmits(['region'])
+const emit = defineEmits(['region', 'text-selection'])
 const drag = ref(null)
 const visibleRegion = computed(() => drag.value ? rectangle(drag.value.start, drag.value.end) : props.region)
 const regionStyle = computed(() => Object.fromEntries(
@@ -51,7 +61,11 @@ function rectangle(start, end) {
 }
 
 function start(event) {
-  if (!props.selecting || event.button !== 0 || drag.value) return
+  if (event.button !== 0 || drag.value) return
+  if (!props.selecting) {
+    if (!props.textSelectionDisabled) emit('text-selection', null)
+    return
+  }
   event.preventDefault()
   const start = point(event)
   event.currentTarget.setPointerCapture(event.pointerId)

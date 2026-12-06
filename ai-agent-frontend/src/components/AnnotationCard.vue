@@ -15,7 +15,7 @@
     <div class="question">{{ annotation.question }}</div>
 
     <!-- 默认答案继续用文本插值，文档阅读器提供自己的公式排版。 -->
-    <div v-if="!editing" class="answer"><slot name="answer"><template v-for="(seg, i) in answerSegments" :key="i"><mark v-if="seg.hit" class="quote-hit">{{ seg.text }}</mark><template v-else>{{ seg.text }}</template></template></slot></div>
+    <div v-if="!editing" class="answer"><slot name="answer" :annotation="annotation"><template v-for="(seg, i) in answerSegments" :key="i"><mark v-if="seg.hit" class="quote-hit">{{ seg.text }}</mark><template v-else>{{ seg.text }}</template></template></slot></div>
     <div v-else class="edit-box">
       <textarea v-model="draft" rows="4" :maxlength="answerLimit" :disabled="busy"></textarea>
       <div class="edit-actions">
@@ -51,9 +51,12 @@
       :key="kid.id"
       :annotation="kid"
       :depth="depth + 1"
+      :answer-limit="answerLimit"
       @changed="forwardChanged"
       @error="forwardError"
-    />
+    >
+      <template v-if="$slots.answer" #answer="answerProps"><slot name="answer" v-bind="answerProps" /></template>
+    </AnnotationCard>
   </div>
 </template>
 

@@ -143,6 +143,31 @@ class AnnotationServiceTest {
     }
 
     @Test
+    void ask_原页文档继续追问_保留根问题和父批注语境() {
+        UUID user = newUser();
+        String targetId = jdbc.queryForObject("""
+                        insert into t_study_document (user_id, filename, format, page_count, file_bytes)
+                        values (?, 'lesson.pptx', 'PPTX', 2, decode('', 'hex')) returning id
+                        """, UUID.class, user).toString();
+        long root = repo.insert(user, new AnnotationRepository.NewAnnotation(TargetType.DOCUMENT, targetId,
+                null, "p-2-t-8", "选择重传", "第二页讲了什么？", "这一页在讲滑动窗口。"));
+        long parent = repo.insert(user, new AnnotationRepository.NewAnnotation(TargetType.DOCUMENT, targetId,
+                root, "p-2-t-8", "滑动窗口", "窗口的作用是什么？", "发送方通过**窗口大小**控制未确认的数据量。"));
+        when(chatModel.call(any(Prompt.class))).thenReturn(responseOf("窗口大小用于控制发送速率。"));
+
+        AnnotationRow row = service.ask(user, new AnnotationService.AskRequest(
+                TargetType.DOCUMENT, targetId, "p-1-v", "窗口大小", "为什么有这个限制？", parent));
+
+        assertThat(row.parentId()).isEqualTo(parent);
+        assertThat(row.blockKey()).isEqualTo("p-2-t-8");
+        assertThat(row.quote()).isEqualTo("窗口大小");
+        ArgumentCaptor<Prompt> captor = ArgumentCaptor.forClass(Prompt.class);
+        verify(chatModel).call(captor.capture());
+        assertThat(captor.getValue().getContents()).contains("第 2 页", "选择重传", "第二页讲了什么？",
+                "这一页在讲滑动窗口。", "窗口的作用是什么？", "控制未确认的数据量", "为什么有这个限制？");
+    }
+
+    @Test
     void ask_越权与限额_全部在模型调用之前被拦截() {
         UUID owner = newUser();
         UUID other = newUser();

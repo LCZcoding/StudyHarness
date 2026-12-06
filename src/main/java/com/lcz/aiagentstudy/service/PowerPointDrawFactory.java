@@ -10,7 +10,7 @@ import org.apache.poi.sl.usermodel.Shape;
 import java.awt.Graphics2D;
 
 /** POI 6.0.0 总是翻转形状。升级到包含 apache/poi#1537 的版本后可移除。 */
-final class PowerPointDrawFactory extends DrawFactory {
+class PowerPointDrawFactory extends DrawFactory {
     @Override
     public Drawable getDrawable(Shape<?, ?> shape) {
         Drawable drawable = super.getDrawable(shape);

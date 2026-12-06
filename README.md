@@ -98,6 +98,7 @@ Java 21 · Spring Boot 3.4 · Spring AI 1.1 · PostgreSQL + pgvector · Vue 3 + 
 - 粘贴文本或上传 `.md` / `.txt` / `.pdf`（单文件 ≤ 5MB，正文 ≤ 20 万字）
 - 按标题切章，单文档最多 30 章；单块超 12000 字时按句子边界继续切
 - 每章自动生成摘要；资料库按文档分组，章节标三态（未测 / 进行中 / 已通过）
+- 可用一级文件夹整理章节资料、PDF 和 PPT，并在文件夹内直接添加资料
 - 阅读页给正文、上/下一章与去测验入口
 
 <table>
@@ -111,7 +112,7 @@ Java 21 · Spring Boot 3.4 · Spring AI 1.1 · PostgreSQL + pgvector · Vue 3 + 
 
 - 在「资料库 → 导入 PDF / PPT」选择 `.pdf`、`.ppt` 或 `.pptx`，每份最多 20 MB、200 页。
 - 阅读器缓存已生成的预览，并预加载下一页。PPTX 中带有兼容图形的 Office 公式会使用原文件内嵌的图形显示。
-- 在「本页文字」选中片段后可引用提问，也可以用「整页问 AI」或拖动框选图表、公式和扫描内容。回答按页保存，支持 Markdown 和 LaTeX 排版，可重新定位引用和编辑。
+- 在 PPT 原页划选可定位的文字后，点选区旁的「问 AI」。也可以从「本页文字」引用提问，或用「整页问 AI」和框选阅读图表、公式及扫描内容。回答按页保存，支持 Markdown 和 LaTeX 排版，可重新定位引用和编辑。
 - 视觉提问使用 DeepSeek 的 **deepseek-flash**，与文字提问共用 DeepSeek 的 API 地址和密钥。PowerPoint 预览受服务端字体和版式支持影响。
 
 ### 出题与判分
@@ -169,7 +170,7 @@ Vue 3 (5173)
   ├─ tools/                      8 个本地工具 + MCP 工具合并
   └─ rag/                        PgVectorStore（1024 维 / 余弦 / HNSW）
   │
-  ├─► PostgreSQL：11 张业务表 + vector_store
+  ├─► PostgreSQL：14 张业务表 + vector_store
   ├─► DashScope（qwen-plus，对话与向量化）
   └─► Tavily（联网搜索，可选）
 ```
@@ -213,20 +214,22 @@ Vue 3 (5173)
 | `t_user` | 账号 | `password_hash` 为 BCrypt |
 | `t_conversation` | 会话 | `mode ∈ SELF_TEST / FREE_CHAT / REVIEW / PRACTICE`；`updated_at` 决定列表排序 |
 | `t_message` | 消息与笔记 | `type ∈ QUESTION / ANSWER / FEEDBACK / CHAT / NOTE`；`updated_at` 记录笔记更新时间 |
-| `t_knowledge_item` | 章节（知识单元） | 以章节而非整篇文档为最小单位，`doc_title + section_no` 归组 |
+| `t_knowledge_item` | 章节（知识单元） | 通过文档 ID 归组，按章节序号排列 |
+| `t_knowledge_document` | 按章节学习的资料 | 保存文档 ID、标题和文件夹归属 |
+| `t_material_folder` | 资料文件夹 | 每个账号可以创建自己的一级文件夹 |
 | `t_knowledge_point` | 知识点 | `status ∈ CANDIDATE / VERIFIED` |
 | `t_question` | 题目 | `kind ∈ FACT / EXPLAIN`；`help_used`、`skipped` 两个标记 |
 | `t_test_record` | 作答记录 | `verdict ∈ PASS / PARTIAL / FAIL`，`attempt_no` 用于 2 次上限 |
 | `t_review_schedule` | 复习排期 | `stage ∈ 1 / 3 / 7`，`status ∈ PENDING / DONE` |
 | `t_help_turn` | 求助问答 | 按 `question_id` 回放，`role ∈ USER / ASSISTANT` |
 | `t_ai_call` | 调用观测 | 场景 / 延迟 / 首 token / token 用量 / 成败 |
-| `t_annotation` | 批注 | 关联章节、笔记或导入文档。文档批注的锚点包含页码和框选位置 |
-| `t_study_document` | 原页资料 | 保存用户所属的 PDF 或 PowerPoint 原文件和页数 |
+| `t_annotation` | 批注 | 关联章节、笔记或导入文档。原页批注可定位到页码、文字或框选区域 |
+| `t_study_document` | 原页资料 | 保存 PDF 或 PowerPoint 原文件、页数和文件夹归属 |
 | `vector_store` | RAG 向量 | Spring AI 自动建表，metadata 带 `userId`、`title`、`knowledgeItemId`、`chunkSeq` |
 
 `t_conversation.mode` 是两条链路的分界线：`FREE_CHAT` 服务于链路 A，`SELF_TEST` / `REVIEW` 服务于链路 B，`PRACTICE` 是两者之间的回流。
 
-V3 全量建库脚本为 [`db/schema.sql`](./db/schema.sql)，包含 12 张业务表。
+V4 全量建库脚本为 [`db/schema.sql`](./db/schema.sql)，包含 14 张业务表。
 
 ---
 
@@ -239,7 +242,7 @@ V3 全量建库脚本为 [`db/schema.sql`](./db/schema.sql)，包含 12 张业�
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/auth/register` | 注册 |
-| POST | `/auth/login` | 登录，下发 HttpOnly `JSESSIONID` |
+| POST | `/auth/login` | 登录，下发持久化 HttpOnly `JSESSIONID`，会话连续空闲 15 天后过期 |
 | POST | `/auth/logout` | 登出，作废会话 |
 | POST | `/conversations` | 创建会话，`{"mode":"FREE_CHAT"}`，返回 201 + `Location` |
 | GET | `/conversations` | 左侧栏列表，只返回 `FREE_CHAT` 与 `PRACTICE` |
@@ -339,6 +342,12 @@ psql -v ON_ERROR_STOP=1 -d ai_agent_study -f db/migration-v2.sql
 psql -v ON_ERROR_STOP=1 -d ai_agent_study -f db/migration-v3.sql
 ```
 
+已有 V3 数据库时，在启动新版后端前执行 [`db/migration-v4.sql`](./db/migration-v4.sql)。迁移给章节资料分配文档 ID，已有资料从资料库根目录访问。
+
+```bash
+psql -v ON_ERROR_STOP=1 -d ai_agent_study -f db/migration-v4.sql
+```
+
 `vector_store` 表由 Spring AI 在启动时自动创建（`initializeSchema(true)`），无需手工建。
 
 ### 3. 配置
@@ -425,11 +434,11 @@ curl -b cookie.txt "http://localhost:8123/api/metrics/summary?days=7"
 | 路由 | 页面 | 链路 | 说明 |
 |---|---|---|---|
 | `/` | 应用中心 | — | 入口卡片，登录后显示用户名与登出 |
-| `/login` | 登录 / 注册 | — | 登录态标记在前端 store，不依赖 Cookie 判断 |
+| `/login` | 登录 / 注册 | — | 同一浏览器重新打开后可恢复有效的登录会话 |
 | `/guide` | 对话页 | A | 左侧会话列表 + 聊天区；三个开关在输入框左侧；AI 回答平铺不带气泡 |
 | `/guide/:conversationId` | 对话页 | A | 直接打开指定会话，刷新后停在同一会话 |
-| `/materials` | 资料库 | B | 文档分组、章节三态、上传与粘贴 |
-| `/materials/documents/:documentId` | 原页阅读 | B | 逐页预览、文字引用、整页或框选批注 |
+| `/materials` | 资料库 | B | 文件夹、章节进度、上传与粘贴 |
+| `/materials/documents/:documentId` | 原页阅读 | B | PPT 原页划词提问、逐页预览、整页或框选批注 |
 | `/materials/:id` | 章节阅读 | B | 正文 + 上/下一章 + 去测验 |
 | `/quiz/:conversationId` | 测验页 | B | 题面、作答、判分、求助抽屉、补讲、跳过 |
 | `/todo` | 待办 | B | 复习 / 补讲 / 未测三类 |

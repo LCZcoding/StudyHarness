@@ -63,6 +63,14 @@ public class StudyDocumentController {
         return new PageText(documentService.text(currentUserResolver.requireUserId(request), id, page));
     }
 
+    @GetMapping("/{id}/pages/{page}/text-layer")
+    public PageTextLayer pageTextLayer(@PathVariable UUID id, @PathVariable int page, HttpServletRequest request) {
+        return new PageTextLayer(documentService.textLayer(currentUserResolver.requireUserId(request), id, page));
+    }
+
+    public record PageTextLayer(List<StudyDocumentService.TextBox> boxes) {
+    }
+
     @GetMapping("/{id}/pages/{page}/preview")
     public ResponseEntity<byte[]> preview(@PathVariable UUID id, @PathVariable int page, HttpServletRequest request) {
         byte[] image = documentService.preview(currentUserResolver.requireUserId(request), id, page);

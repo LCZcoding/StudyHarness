@@ -7,6 +7,8 @@ export const getStudyDocument = (id) => request.get(root + '/' + id)
 export const moveStudyDocument = (id, folderId) => request.patch(`${root}/${id}/folder`, { folderId })
 export const getStudyPageText = (id, page, signal) =>
   request.get(root + '/' + id + '/pages/' + page + '/text', { signal })
+export const getStudyPageTextLayer = (id, page, signal) =>
+  request.get(root + '/' + id + '/pages/' + page + '/text-layer', { signal })
 export const getStudyPagePreview = (id, page, signal) =>
   request.get(root + '/' + id + '/pages/' + page + '/preview', { responseType: 'blob', signal })
 
