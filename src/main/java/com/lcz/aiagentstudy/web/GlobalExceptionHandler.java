@@ -55,7 +55,7 @@ public class GlobalExceptionHandler  {
     // 用户不知道自己只是文件太大了。
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<?> handleTooLarge(MaxUploadSizeExceededException ex) {
-        return ResponseEntity.badRequest().body(Map.of("message", "文件太大，请控制在 5MB 以内"));
+        return ResponseEntity.badRequest().body(Map.of("message", "文件或上传请求超过大小限制"));
     }
 
     // 请求头不是 multipart/form-data（典型：调用方把 FormData 序列化成了 JSON）。

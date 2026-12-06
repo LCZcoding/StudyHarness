@@ -15,7 +15,7 @@ import request from './request.js'
 
 /**
  * #4 拉取某篇正文下的全部批注（扁平数组，按 created_at 升序）
- * GET /api/annotations?targetType=SECTION|NOTE&targetId=...
+ * GET /api/annotations?targetType=SECTION|NOTE|DOCUMENT&targetId=...
  * 成功：200 [{ id, parentId, blockKey, quote, question, answer, edited, createdAt }]
  * 失败：400 { message }（枚举非法 / 缺参 / targetId 超 64 字）/ 401 / 403（目标非本人）
  *
@@ -48,7 +48,7 @@ export const ask = (payload) => {
     question: payload.question
   }
   if (payload.parentId != null) body.parentId = payload.parentId
-  return request.post('/annotations/ask', body)
+  return request.post('/annotations/ask', body, payload.targetType === 'DOCUMENT' ? { timeout: 90000 } : undefined)
 }
 
 /**

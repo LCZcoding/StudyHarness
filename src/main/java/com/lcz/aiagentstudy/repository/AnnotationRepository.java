@@ -20,6 +20,11 @@ import java.util.UUID;
 public class AnnotationRepository {
     private final JdbcTemplate jdbcTemplate;
 
+    private static final String INSERT = """
+            insert into t_annotation
+                (user_id, target_type, target_id, parent_id, block_key, quote, question, answer)
+            values (?, ?, ?, ?, ?, ?, ?, ?) returning
+            """;
     private static final String COLUMNS = """
             select id, user_id, target_type, target_id, parent_id, block_key,
                    quote, question, answer, edited, created_at
@@ -64,12 +69,11 @@ public class AnnotationRepository {
 
     /** 新增一条批注，返回自增 id。parentId 为 null 即顶层批注。 */
     public long insert(UUID userId, NewAnnotation cmd) {
-        return jdbcTemplate.queryForObject("""
-                        insert into t_annotation
-                            (user_id, target_type, target_id, parent_id, block_key, quote, question, answer)
-                        values (?, ?, ?, ?, ?, ?, ?, ?) returning id
-                        """,
-                Long.class,
+        return insertReturning(userId, cmd).id();
+    }
+
+    public AnnotationEntity insertReturning(UUID userId, NewAnnotation cmd) {
+        return jdbcTemplate.queryForObject(INSERT + "*", ENTITY_MAPPER,
                 userId, cmd.targetType().name(), cmd.targetId(), cmd.parentId(),
                 cmd.blockKey(), cmd.quote(), cmd.question(), cmd.answer());
     }

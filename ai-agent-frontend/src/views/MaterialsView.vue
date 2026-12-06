@@ -6,6 +6,13 @@
       subtitle="按标题切成章节：先读正文，再用 3 道题验证这一章讲清楚没有。"
     >
       <template #actions>
+        <button
+          type="button" class="btn ghost" :disabled="importing"
+          :title="'支持 .pdf、.ppt、.pptx，最多 ' + maxStudyDocumentMB + ' MB / 200 页'"
+          @click="documentInput?.click()"
+        >
+          {{ importing ? '导入中…' : '导入 PDF / PPT' }}
+        </button>
         <button type="button" class="btn ghost" :disabled="uploading" @click="pickFile">
           {{ uploading ? '处理中…' : '上传文件' }}
         </button>
@@ -16,11 +23,31 @@
     <main class="content">
       <div class="inner">
         <div v-if="error" class="banner">{{ error }}</div>
+        <div v-if="documentError" class="banner" role="alert">{{ documentError }}</div>
+
+        <section v-if="studyDocuments.length" class="doc imported">
+          <header class="doc-head">
+            <h2 class="doc-title">原页阅读与批注</h2>
+          </header>
+          <ul class="sections">
+            <li v-for="doc in studyDocuments" :key="doc.id" class="section imported-row">
+              <span class="format">{{ doc.format }}</span>
+              <div class="section-body">
+                <h3 class="section-title">{{ doc.filename }}</h3>
+                <p class="section-meta">共 {{ doc.pageCount }} {{ doc.format === 'PDF' ? '页' : '张幻灯片' }}</p>
+              </div>
+              <RouterLink
+                class="btn primary sm"
+                :to="{ name: 'study-document', params: { documentId: doc.id } }"
+              >打开批注</RouterLink>
+            </li>
+          </ul>
+        </section>
 
         <!-- 空态 -->
-        <div v-if="!loading && !docs.length" class="empty">
+        <div v-if="!loading && !documentLoading && !docs.length && !studyDocuments.length" class="empty">
           <h2>还没有资料</h2>
-          <p>把讲义、笔记、博客正文粘进来，或者上传 .md / .txt / .pdf。系统会按标题切成章节。</p>
+          <p>上传 .md / .txt / .pdf 可按章节学习。导入 PDF / PPT 可阅读原页并向 AI 提问。</p>
         </div>
 
         <section v-for="doc in docs" :key="doc.docTitle" class="doc">
@@ -147,6 +174,7 @@
     </div>
 
     <input ref="fileInput" type="file" accept=".md,.txt,.pdf" hidden @change="onFilePicked" />
+    <input ref="documentInput" type="file" accept=".pdf,.ppt,.pptx" hidden @change="onDocumentPicked" />
   </div>
 </template>
 
@@ -155,6 +183,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/PageHeader.vue'
 import { listDocuments, createItem, uploadItem } from '../api/knowledge.js'
+import { listStudyDocuments, importStudyDocument } from '../api/studyDocuments.js'
 import { guide as requestPracticeGuide } from '../api/practice.js'
 import { redirectOn401, messageOf } from '../utils/apiError.js'
 
@@ -173,6 +202,47 @@ const saving = ref(false)
 
 const uploading = ref(false)
 const fileInput = ref(null)
+const studyDocuments = ref([])
+const maxStudyDocumentMB = 20
+const documentInput = ref(null)
+const documentError = ref('')
+const documentLoading = ref(true)
+const importing = ref(false)
+
+async function loadStudyDocuments() {
+  try {
+    studyDocuments.value = await listStudyDocuments()
+  } catch (e) {
+    if (!redirectOn401(e, router, route)) {
+      documentError.value = messageOf(e, '已导入的 PDF 和 PPT 加载失败')
+    }
+  } finally {
+    documentLoading.value = false
+  }
+}
+
+async function onDocumentPicked(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file || importing.value) return
+  documentError.value = ''
+  if (file.size > maxStudyDocumentMB * 1024 * 1024) {
+    documentError.value = '请选择 ' + maxStudyDocumentMB + ' MB 以内的 PDF 或 PowerPoint 文件'
+    return
+  }
+  importing.value = true
+  try {
+    const doc = await importStudyDocument(file)
+    studyDocuments.value.unshift(doc)
+    await router.push({ name: 'study-document', params: { documentId: doc.id } })
+  } catch (e) {
+    if (!redirectOn401(e, router, route)) {
+      documentError.value = messageOf(e, '导入失败，请检查文件格式与大小')
+    }
+  } finally {
+    importing.value = false
+  }
+}
 
 // 怎么练：弹层展示 PRACTICE 会话首轮内容，追问跳到对应会话
 const practiceOpen = ref(false)
@@ -344,6 +414,7 @@ const percentOf = (doc) =>
 const formatChars = (chars) => `${Number(chars || 0).toLocaleString('zh-CN')} 字`
 
 onMounted(load)
+onMounted(loadStudyDocuments)
 onBeforeUnmount(stopElapsed)
 </script>
 
@@ -376,6 +447,28 @@ onBeforeUnmount(stopElapsed)
   max-width: 1040px;
   margin: 0 auto;
   padding: 32px 32px 72px;
+}
+.page :deep(.top-actions) {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.imported-row .format {
+  flex: none;
+  min-width: 48px;
+  padding: 6px;
+  border: 1px solid #e4ded0;
+  border-radius: 6px;
+  background: #f7f3ea;
+  color: #715323;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+.imported-row .section-title {
+  overflow-wrap: anywhere;
+}
+.imported-row .btn {
+  flex-shrink: 0;
 }
 
 .btn {

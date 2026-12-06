@@ -107,6 +107,13 @@ Java 21 · Spring Boot 3.4 · Spring AI 1.1 · PostgreSQL + pgvector · Vue 3 + 
 </tr>
 </table>
 
+### PDF / PowerPoint 批注
+
+- 在「资料库 → 导入 PDF / PPT」选择 `.pdf`、`.ppt` 或 `.pptx`，每份最多 20 MB、200 页。
+- 阅读器缓存已生成的预览，并预加载下一页。PPTX 中带有兼容图形的 Office 公式会使用原文件内嵌的图形显示。
+- 在「本页文字」选中片段后可引用提问，也可以用「整页问 AI」或拖动框选图表、公式和扫描内容。回答按页保存，支持 Markdown 和 LaTeX 排版，可重新定位引用和编辑。
+- 视觉提问使用 DeepSeek 的 **deepseek-flash**，与文字提问共用 DeepSeek 的 API 地址和密钥。PowerPoint 预览受服务端字体和版式支持影响。
+
 ### 出题与判分
 
 - 每章 3 道题，至少 1 道 `EXPLAIN`；`FACT` 考事实，`EXPLAIN` 考「讲清楚」
@@ -213,12 +220,13 @@ Vue 3 (5173)
 | `t_review_schedule` | 复习排期 | `stage ∈ 1 / 3 / 7`，`status ∈ PENDING / DONE` |
 | `t_help_turn` | 求助问答 | 按 `question_id` 回放，`role ∈ USER / ASSISTANT` |
 | `t_ai_call` | 调用观测 | 场景 / 延迟 / 首 token / token 用量 / 成败 |
-| `t_annotation` | 批注 | 关联章节或笔记，子批注通过 `parent_id` 关联上级批注 |
+| `t_annotation` | 批注 | 关联章节、笔记或导入文档。文档批注的锚点包含页码和框选位置 |
+| `t_study_document` | 原页资料 | 保存用户所属的 PDF 或 PowerPoint 原文件和页数 |
 | `vector_store` | RAG 向量 | Spring AI 自动建表，metadata 带 `userId`、`title`、`knowledgeItemId`、`chunkSeq` |
 
 `t_conversation.mode` 是两条链路的分界线：`FREE_CHAT` 服务于链路 A，`SELF_TEST` / `REVIEW` 服务于链路 B，`PRACTICE` 是两者之间的回流。
 
-V2 全量建库脚本为 [`db/schema.sql`](./db/schema.sql)，包含 11 张业务表和 11 条显式索引。
+V3 全量建库脚本为 [`db/schema.sql`](./db/schema.sql)，包含 12 张业务表。
 
 ---
 
@@ -252,6 +260,10 @@ V2 全量建库脚本为 [`db/schema.sql`](./db/schema.sql)，包含 11 张业�
 | POST | `/knowledge-items` | 粘贴文本入库，`{title, content}` |
 | POST | `/knowledge-items/upload` | 上传 `.md` / `.txt` / `.pdf`（multipart） |
 | GET | `/knowledge-items/{id}` | 单章详情（正文 + 摘要 + 状态） |
+| POST | `/study-documents` | 导入原页文档（multipart 字段 `file`） |
+| GET | `/study-documents` / `/study-documents/{id}` | 当前用户的文档列表和详情 |
+| GET | `/study-documents/{id}/pages/{page}/text` | 提取指定页文字，页码从 1 开始 |
+| GET | `/study-documents/{id}/pages/{page}/preview` | 获取指定页 PNG 预览 |
 | POST | `/quiz/generate` | 按章节出题 `{knowledgeItemId}`；有未答完轮次时幂等返回原会话 |
 | GET | `/quiz/conversations/{id}` | 整轮题面 + 每题状态（判分、剩余次数、求助标记） |
 | POST | `/quiz/{questionId}/attempt` | 提交作答 `{answer}`；第 3 次提交返回 400 |
@@ -315,10 +327,16 @@ createdb ai_agent_study
 psql -v ON_ERROR_STOP=1 -d ai_agent_study -f db/schema.sql
 ```
 
-已有 V1 数据库时，执行 [`db/migration-v2.sql`](./db/migration-v2.sql) 升级：
+已有 V1 数据库时，先执行 [`db/migration-v2.sql`](./db/migration-v2.sql)。
 
 ```bash
 psql -v ON_ERROR_STOP=1 -d ai_agent_study -f db/migration-v2.sql
+```
+
+已有 V2 数据库时，执行 [`db/migration-v3.sql`](./db/migration-v3.sql) 启用 PDF / PowerPoint 批注。
+
+```bash
+psql -v ON_ERROR_STOP=1 -d ai_agent_study -f db/migration-v3.sql
 ```
 
 `vector_store` 表由 Spring AI 在启动时自动创建（`initializeSchema(true)`），无需手工建。
@@ -411,6 +429,7 @@ curl -b cookie.txt "http://localhost:8123/api/metrics/summary?days=7"
 | `/guide` | 对话页 | A | 左侧会话列表 + 聊天区；三个开关在输入框左侧；AI 回答平铺不带气泡 |
 | `/guide/:conversationId` | 对话页 | A | 直接打开指定会话，刷新后停在同一会话 |
 | `/materials` | 资料库 | B | 文档分组、章节三态、上传与粘贴 |
+| `/materials/documents/:documentId` | 原页阅读 | B | 逐页预览、文字引用、整页或框选批注 |
 | `/materials/:id` | 章节阅读 | B | 正文 + 上/下一章 + 去测验 |
 | `/quiz/:conversationId` | 测验页 | B | 题面、作答、判分、求助抽屉、补讲、跳过 |
 | `/todo` | 待办 | B | 复习 / 补讲 / 未测三类 |
