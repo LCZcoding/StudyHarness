@@ -20,7 +20,9 @@ const request = axios.create({
 request.interceptors.response.use(
   (response) => response.data,
   (error) => {
-    console.error('[request error]', error?.message || error)
+    if (error?.response?.status !== 401) {
+      console.error('[request error]', error?.message || error)
+    }
     return Promise.reject(error)
   }
 )

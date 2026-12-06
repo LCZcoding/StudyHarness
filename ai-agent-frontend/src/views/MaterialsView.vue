@@ -2,21 +2,21 @@
   <div class="page">
     <PageHeader
       eyebrow="MATERIALS · 资料库"
-      title="一份文档，一条学习路线"
-      subtitle="按标题切成章节：先读正文，再用 3 道题验证这一章讲清楚没有。"
+      title="学习资料"
+      subtitle="按课程或主题整理讲义、PDF 和 PPT。"
     >
       <template #actions>
         <button
-          type="button" class="btn ghost" :disabled="importing"
+          type="button" class="btn ghost" :disabled="importing || !canAddMaterial"
           :title="'支持 .pdf、.ppt、.pptx，最多 ' + maxStudyDocumentMB + ' MB / 200 页'"
           @click="documentInput?.click()"
         >
           {{ importing ? '导入中…' : '导入 PDF / PPT' }}
         </button>
-        <button type="button" class="btn ghost" :disabled="uploading" @click="pickFile">
+        <button type="button" class="btn ghost" :disabled="uploading || !canAddMaterial" @click="pickFile">
           {{ uploading ? '处理中…' : '上传文件' }}
         </button>
-        <button type="button" class="btn primary" @click="openPaste">粘贴文本</button>
+        <button type="button" class="btn primary" :disabled="!canAddMaterial" @click="openPaste">粘贴文本</button>
       </template>
     </PageHeader>
 
@@ -24,33 +24,65 @@
       <div class="inner">
         <div v-if="error" class="banner">{{ error }}</div>
         <div v-if="documentError" class="banner" role="alert">{{ documentError }}</div>
+        <div v-if="folderError" class="banner" role="alert">{{ folderError }}</div>
 
-        <section v-if="studyDocuments.length" class="doc imported">
+        <nav v-if="hasFolderQuery" class="folder-path" aria-label="资料位置">
+          <RouterLink :to="{ name: 'materials' }">资料库</RouterLink>
+          <span aria-hidden="true">›</span>
+          <h2 aria-current="page">{{ activeFolder?.name || '文件夹' }}</h2>
+          <button v-if="activeFolder" type="button" class="btn ghost sm" @click="editFolder(activeFolder)">
+            重命名
+          </button>
+        </nav>
+        <section v-else class="folders" aria-labelledby="folder-heading">
+          <div class="folder-head">
+            <h2 id="folder-heading">文件夹</h2>
+            <button type="button" class="btn ghost sm" :disabled="folderLoading" @click="editFolder()">新建文件夹</button>
+          </div>
+          <ul v-if="sortedFolders.length" class="folder-list">
+            <li v-for="folder in sortedFolders" :key="folder.id">
+              <RouterLink :to="{ name: 'materials', query: folderQuery(folder.id) }" class="folder-link">
+                {{ folder.name }}
+              </RouterLink>
+              <button type="button" class="btn ghost sm" :aria-label="`重命名 ${folder.name}`" @click="editFolder(folder)">
+                重命名
+              </button>
+            </li>
+          </ul>
+        </section>
+
+        <p v-if="folderUnavailable && !folderError" class="banner" role="alert">文件夹不存在或无权访问。</p>
+
+        <section v-if="visibleStudyDocuments.length" class="doc imported">
           <header class="doc-head">
             <h2 class="doc-title">原页阅读与批注</h2>
           </header>
           <ul class="sections">
-            <li v-for="doc in studyDocuments" :key="doc.id" class="section imported-row">
+            <li v-for="doc in visibleStudyDocuments" :key="doc.id" class="section imported-row">
               <span class="format">{{ doc.format }}</span>
               <div class="section-body">
                 <h3 class="section-title">{{ doc.filename }}</h3>
                 <p class="section-meta">共 {{ doc.pageCount }} {{ doc.format === 'PDF' ? '页' : '张幻灯片' }}</p>
               </div>
-              <RouterLink
-                class="btn primary sm"
-                :to="{ name: 'study-document', params: { documentId: doc.id } }"
-              >打开批注</RouterLink>
+              <div class="section-actions">
+                <button type="button" class="btn ghost sm" :aria-label="`移动 ${doc.filename}`" :disabled="folderLoading"
+                  @click="openMove(doc, 'study')">移动</button>
+                <RouterLink
+                  class="btn primary sm"
+                  :to="{ name: 'study-document', params: { documentId: doc.id }, query: folderQuery(doc.folderId) }"
+                >打开批注</RouterLink>
+              </div>
             </li>
           </ul>
         </section>
 
         <!-- 空态 -->
-        <div v-if="!loading && !documentLoading && !docs.length && !studyDocuments.length" class="empty">
-          <h2>还没有资料</h2>
+        <div v-if="!loading && !documentLoading && !folderLoading && !folderUnavailable && !visibleDocs.length && !visibleStudyDocuments.length" class="empty">
+          <h2>{{ activeFolder ? '这个文件夹还没有资料' : '根目录还没有资料' }}</h2>
           <p>上传 .md / .txt / .pdf 可按章节学习。导入 PDF / PPT 可阅读原页并向 AI 提问。</p>
         </div>
 
-        <section v-for="doc in docs" :key="doc.docTitle" class="doc">
+        <section v-for="doc in visibleDocs" :key="doc.documentId || doc.docTitle" class="doc">
           <header class="doc-head">
             <div class="doc-text">
               <h2 class="doc-title">{{ doc.docTitle }}</h2>
@@ -58,8 +90,13 @@
                 共 {{ doc.sectionCount }} 章 · 已通过 {{ doc.passedCount }} 章
               </p>
             </div>
-            <div class="doc-progress" :title="`已通过 ${doc.passedCount} / ${doc.sectionCount}`">
-              <i :style="{ width: percentOf(doc) }"></i>
+            <div class="doc-tools">
+              <div class="doc-progress" :title="`已通过 ${doc.passedCount} / ${doc.sectionCount}`">
+                <i :style="{ width: percentOf(doc) }"></i>
+              </div>
+              <button v-if="doc.documentId" type="button" class="btn ghost sm" :aria-label="`移动 ${doc.docTitle}`"
+                :disabled="folderLoading"
+                @click="openMove(doc, 'knowledge')">移动</button>
             </div>
           </header>
 
@@ -99,9 +136,34 @@
           </ul>
         </section>
 
-        <p v-if="loading" class="loading">加载中…</p>
+        <p v-if="loading || documentLoading || folderLoading" class="loading" role="status">加载中…</p>
       </div>
     </main>
+
+    <dialog ref="organizerDialog" class="dialog organizer" aria-labelledby="organizer-title"
+      @cancel.prevent="closeOrganizer">
+      <form v-if="organizer" @submit.prevent="saveOrganizer">
+        <h3 id="organizer-title">{{ organizerTitle }}</h3>
+        <label v-if="organizer.document" class="field">
+          <span>目标文件夹</span>
+          <select v-model="organizerValue" required autofocus :disabled="organizerBusy">
+            <option value="root">根目录</option>
+            <option v-for="folder in sortedFolders" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
+          </select>
+        </label>
+        <label v-else class="field">
+          <span>文件夹名称</span>
+          <input v-model.trim="organizerValue" maxlength="100" required autofocus :disabled="organizerBusy" />
+        </label>
+        <p v-if="organizerError" class="dialog-error" role="alert">{{ organizerError }}</p>
+        <div class="dialog-foot">
+          <button type="button" class="btn" :disabled="organizerBusy" @click="closeOrganizer">取消</button>
+          <button type="submit" class="btn primary" :disabled="organizerBusy || !organizerValue">
+            {{ organizerBusy ? '保存中…' : organizer.document ? '移动' : '保存' }}
+          </button>
+        </div>
+      </form>
+    </dialog>
 
     <!-- 粘贴文本弹层 -->
     <div v-if="pasteOpen" class="mask" @click.self="pasteOpen = false">
@@ -179,11 +241,12 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/PageHeader.vue'
-import { listDocuments, createItem, uploadItem } from '../api/knowledge.js'
-import { listStudyDocuments, importStudyDocument } from '../api/studyDocuments.js'
+import { listDocuments, createItem, uploadItem, moveKnowledgeDocument } from '../api/knowledge.js'
+import { listStudyDocuments, importStudyDocument, moveStudyDocument } from '../api/studyDocuments.js'
+import { listMaterialFolders, createMaterialFolder, renameMaterialFolder } from '../api/materialFolders.js'
 import { guide as requestPracticeGuide } from '../api/practice.js'
 import { redirectOn401, messageOf } from '../utils/apiError.js'
 
@@ -209,6 +272,97 @@ const documentError = ref('')
 const documentLoading = ref(true)
 const importing = ref(false)
 
+const folders = ref([])
+const folderLoading = ref(true)
+const folderError = ref('')
+const hasFolderQuery = computed(() => 'folder' in route.query)
+const activeFolder = computed(() => folders.value.find(folder => folder.id === route.query.folder))
+const canAddMaterial = computed(() => !hasFolderQuery.value || !!activeFolder.value)
+const folderUnavailable = computed(() => !folderLoading.value && !canAddMaterial.value)
+const sortedFolders = computed(() => [...folders.value].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')))
+const folderQuery = (folderId) => folderId ? { folder: folderId } : {}
+
+function inCurrentFolder(document) {
+  return canAddMaterial.value && (document.folderId ?? null) === (activeFolder.value?.id ?? null)
+}
+
+const visibleDocs = computed(() => docs.value.filter(inCurrentFolder))
+const visibleStudyDocuments = computed(() => studyDocuments.value.filter(inCurrentFolder))
+
+async function loadFolders() {
+  try {
+    folders.value = await listMaterialFolders()
+  } catch (e) {
+    if (!redirectOn401(e, router, route)) {
+      folderError.value = messageOf(e, '文件夹加载失败，请稍后重试')
+    }
+  } finally {
+    folderLoading.value = false
+  }
+}
+
+const organizerDialog = ref(null)
+const organizer = ref(null)
+const organizerValue = ref('')
+const organizerError = ref('')
+const organizerBusy = ref(false)
+const organizerTitle = computed(() => {
+  const action = organizer.value
+  if (action?.document) return `移动 ${action.document.docTitle || action.document.filename}`
+  return action?.folder ? '重命名文件夹' : '新建文件夹'
+})
+
+async function showOrganizer(action, value) {
+  organizer.value = action
+  organizerValue.value = value
+  organizerError.value = ''
+  await nextTick()
+  organizerDialog.value?.showModal()
+}
+
+function editFolder(folder) {
+  return showOrganizer({ folder }, folder?.name || '')
+}
+
+function openMove(document, type) {
+  return showOrganizer({ document, type }, document.folderId || 'root')
+}
+
+function closeOrganizer() {
+  if (organizerBusy.value) return
+  organizerDialog.value?.close()
+  organizer.value = null
+}
+
+async function saveOrganizer() {
+  const action = organizer.value
+  const value = organizerValue.value.trim()
+  if (!action || !value || organizerBusy.value) return
+  organizerBusy.value = true
+  organizerError.value = ''
+  try {
+    if (action.document) {
+      const folderId = value === 'root' ? null : value
+      if (action.type === 'study') await moveStudyDocument(action.document.id, folderId)
+      else await moveKnowledgeDocument(action.document.documentId, folderId)
+      action.document.folderId = folderId
+    } else if (action.folder) {
+      const folder = await renameMaterialFolder(action.folder.id, value)
+      action.folder.name = folder.name
+    } else {
+      folders.value.push(await createMaterialFolder(value))
+    }
+  } catch (e) {
+    if (!redirectOn401(e, router, route)) {
+      organizerError.value = messageOf(e, '保存失败，请稍后重试')
+    }
+    return
+  } finally {
+    organizerBusy.value = false
+  }
+  closeOrganizer()
+}
+
 async function loadStudyDocuments() {
   try {
     studyDocuments.value = await listStudyDocuments()
@@ -224,7 +378,7 @@ async function loadStudyDocuments() {
 async function onDocumentPicked(event) {
   const file = event.target.files?.[0]
   event.target.value = ''
-  if (!file || importing.value) return
+  if (!file || importing.value || !canAddMaterial.value) return
   documentError.value = ''
   if (file.size > maxStudyDocumentMB * 1024 * 1024) {
     documentError.value = '请选择 ' + maxStudyDocumentMB + ' MB 以内的 PDF 或 PowerPoint 文件'
@@ -232,9 +386,9 @@ async function onDocumentPicked(event) {
   }
   importing.value = true
   try {
-    const doc = await importStudyDocument(file)
+    const doc = await importStudyDocument(file, activeFolder.value?.id)
     studyDocuments.value.unshift(doc)
-    await router.push({ name: 'study-document', params: { documentId: doc.id } })
+    await router.push({ name: 'study-document', params: { documentId: doc.id }, query: folderQuery(doc.folderId) })
   } catch (e) {
     if (!redirectOn401(e, router, route)) {
       documentError.value = messageOf(e, '导入失败，请检查文件格式与大小')
@@ -317,6 +471,7 @@ function openPaste() {
 }
 
 async function savePaste() {
+  if (!canAddMaterial.value) return
   pasteError.value = ''
   if (!pasteTitle.value.trim() || !pasteContent.value.trim()) {
     pasteError.value = '文档名和正文都不能为空'
@@ -325,7 +480,7 @@ async function savePaste() {
   saving.value = true
   startElapsed()
   try {
-    await createItem(pasteTitle.value.trim(), pasteContent.value)
+    await createItem(pasteTitle.value.trim(), pasteContent.value, activeFolder.value?.id)
     pasteOpen.value = false
     await load()
   } catch (e) {
@@ -345,12 +500,12 @@ async function onFilePicked(event) {
   const file = event.target.files?.[0]
   // 先清空 value：否则连续选同一个文件不会再触发 change
   event.target.value = ''
-  if (!file) return
+  if (!file || !canAddMaterial.value) return
   error.value = ''
   uploading.value = true
   startElapsed()
   try {
-    await uploadItem(file)
+    await uploadItem(file, undefined, activeFolder.value?.id)
     await load()
   } catch (e) {
     if (redirectOn401(e, router, route)) return
@@ -362,7 +517,9 @@ async function onFilePicked(event) {
 }
 
 function openSection(section) {
-  router.push({ name: 'section-read', params: { knowledgeItemId: section.knowledgeItemId } })
+  router.push({
+    name: 'section-read', params: { knowledgeItemId: section.knowledgeItemId }, query: folderQuery(activeFolder.value?.id)
+  })
 }
 
 async function openPractice(section) {
@@ -415,6 +572,7 @@ const formatChars = (chars) => `${Number(chars || 0).toLocaleString('zh-CN')} �
 
 onMounted(load)
 onMounted(loadStudyDocuments)
+onMounted(loadFolders)
 onBeforeUnmount(stopElapsed)
 </script>
 
@@ -526,6 +684,69 @@ onBeforeUnmount(stopElapsed)
   font-size: 13px;
 }
 
+.folders,
+.folder-path {
+  margin-bottom: 34px;
+}
+.folder-head,
+.folder-path,
+.folder-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.folder-head,
+.folder-list li {
+  justify-content: space-between;
+}
+.folder-head h2,
+.folder-path h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.folder-path {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.folder-path > a {
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+.folder-path .btn {
+  margin-left: auto;
+}
+.folder-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 10px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.folder-list li {
+  min-width: 0;
+  padding: 4px 8px 4px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.folder-link {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.folder-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* ---------- 文档分组 ---------- */
 .doc + .doc {
   margin-top: 64px;
@@ -557,11 +778,15 @@ onBeforeUnmount(stopElapsed)
   letter-spacing: 0.2px;
   color: var(--ink-dim);
 }
+.doc-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
 .doc-progress {
   flex: none;
   width: 200px;
   height: 3px;
-  margin-bottom: 6px;
   border-radius: var(--radius-pill);
   background: rgba(0, 0, 0, 0.08);
   overflow: hidden;
@@ -713,6 +938,14 @@ onBeforeUnmount(stopElapsed)
   font-weight: 600;
   color: var(--ink);
 }
+.organizer {
+  width: min(440px, calc(100% - 40px));
+  color: var(--ink);
+}
+.organizer::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(2px);
+}
 .field {
   display: flex;
   flex-direction: column;
@@ -724,7 +957,8 @@ onBeforeUnmount(stopElapsed)
   color: var(--ink-dim);
 }
 .field input,
-.field textarea {
+.field textarea,
+.field select {
   width: 100%;
   padding: 11px 13px;
   border-radius: 12px;
@@ -735,7 +969,8 @@ onBeforeUnmount(stopElapsed)
   transition: border-color 0.16s ease;
 }
 .field input:focus,
-.field textarea:focus {
+.field textarea:focus,
+.field select:focus {
   border-color: rgba(0, 0, 0, 0.3);
 }
 .field textarea {
@@ -864,8 +1099,11 @@ onBeforeUnmount(stopElapsed)
     white-space: normal;
   }
   .doc-progress {
+    width: auto;
+    flex: 1;
+  }
+  .doc-tools {
     width: 100%;
-    margin-bottom: 0;
   }
   .section {
     grid-template-columns: 30px minmax(0, 1fr);
@@ -874,6 +1112,9 @@ onBeforeUnmount(stopElapsed)
   .section-actions {
     grid-column: 2;
     padding-top: 12px;
+  }
+  .imported-row {
+    grid-template-columns: 48px minmax(0, 1fr);
   }
 }
 @media (prefers-reduced-motion: reduce) {

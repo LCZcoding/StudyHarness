@@ -44,8 +44,10 @@ export async function streamChat({
 
     // fetch 有个反直觉的设计：4xx / 5xx 不会抛异常，必须自己判 res.ok
     if (!res.ok) {
-      const err = await res.json()
-      throw new Error(err.message)
+      const payload = await res.json().catch(() => null)
+      const error = new Error(payload?.message || `请求失败（${res.status}）`)
+      error.status = res.status
+      throw error
     }
 
     const reader = res.body.getReader()

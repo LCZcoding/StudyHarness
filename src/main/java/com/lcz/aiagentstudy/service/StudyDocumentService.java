@@ -53,9 +53,9 @@ public class StudyDocumentService {
             .weigher((DocumentKey key, Source source) -> source.bytes().length + 512)
             .expireAfterAccess(CACHE_IDLE_TIMEOUT)
             .build();
-    private final Cache<PageKey, byte[]> previews = Caffeine.newBuilder()
+    private final Cache<PageKey, PagePreview> previews = Caffeine.newBuilder()
             .maximumWeight(48L * 1024 * 1024)
-            .weigher((PageKey key, byte[] png) -> png.length + 256)
+            .weigher((PageKey key, PagePreview page) -> page.png().length + page.boxes().size() * 48 + 256)
             .expireAfterAccess(CACHE_IDLE_TIMEOUT)
             .build();
     private final Cache<PageKey, String> texts = Caffeine.newBuilder()
@@ -70,7 +70,14 @@ public class StudyDocumentService {
     private record PageKey(DocumentKey document, int number) {
     }
 
-    public StudyDocument importFile(UUID userId, String originalFilename, byte[] bytes) {
+    /** Half-open text offsets and fractions of the preview's width and height. */
+    public record TextBox(int start, int end, float x, float y, float width, float height) {
+    }
+
+    private record PagePreview(byte[] png, List<TextBox> boxes) {
+    }
+
+    public StudyDocument importFile(UUID userId, String originalFilename, byte[] bytes, UUID folderId) {
         String filename = originalFilename == null ? "" : originalFilename.replace('\\', '/');
         filename = filename.substring(filename.lastIndexOf('/') + 1).strip();
         if (filename.length() > 255 || filename.codePoints().anyMatch(Character::isISOControl)) {
@@ -90,7 +97,7 @@ public class StudyDocumentService {
         if (pages < 1 || pages > MAX_PAGES) {
             throw new BadRequestException("文件须包含 1 至 200 页");
         }
-        StudyDocument document = repository.insert(userId, filename, format, pages, bytes);
+        StudyDocument document = repository.insert(userId, filename, format, pages, bytes, folderId);
         sources.put(new DocumentKey(userId, document.id()), new Source(document, prepared));
         return document;
     }
@@ -100,12 +107,14 @@ public class StudyDocumentService {
     }
 
     public StudyDocument requireOwned(UUID userId, UUID id) {
-        Source cached = sources.getIfPresent(new DocumentKey(userId, id));
-        if (cached != null) {
-            return cached.document();
-        }
         return repository.findOwned(userId, id)
                 .orElseThrow(() -> new ForbiddenException("资料不存在或无权访问"));
+    }
+
+    public void move(UUID userId, UUID id, UUID folderId) {
+        if (!repository.move(userId, id, folderId)) {
+            throw new ForbiddenException("资料不存在或无权访问");
+        }
     }
 
     public String text(UUID userId, UUID id, int page) {
@@ -138,7 +147,11 @@ public class StudyDocumentService {
     }
 
     public byte[] preview(UUID userId, UUID id, int page) {
-        return previews.get(new PageKey(new DocumentKey(userId, id), page), this::renderPreview);
+        return previews.get(new PageKey(new DocumentKey(userId, id), page), this::renderPreview).png();
+    }
+
+    public List<TextBox> textLayer(UUID userId, UUID id, int page) {
+        return previews.get(new PageKey(new DocumentKey(userId, id), page), this::renderPreview).boxes();
     }
 
     public byte[] visionImage(UUID userId, UUID id, int page, DocumentAnchor.Region region) {
@@ -155,17 +168,30 @@ public class StudyDocumentService {
         }
     }
 
-    private byte[] renderPreview(PageKey key) {
+    private PagePreview renderPreview(PageKey key) {
         Source source = requirePage(key);
         try {
-            BufferedImage image = render(source, key.number());
-            try {
-                return encode(image, "png");
-            } finally {
-                image.flush();
+            if (source.document().format() == Format.PDF) {
+                try (PDDocument pdf = Loader.loadPDF(source.bytes())) {
+                    var box = pdf.getPage(key.number() - 1).getCropBox();
+                    PDFRenderer renderer = new PDFRenderer(pdf);
+                    renderer.setSubsamplingAllowed(true);
+                    return encodePreview(renderer.renderImage(key.number() - 1,
+                            (float) imageScale(box.getWidth(), box.getHeight())), List.of());
+                }
             }
+            return renderSlide(source, key.number(), previewText(key));
         } catch (IOException | RuntimeException e) {
             throw new BadRequestException("无法生成这一页的预览");
+        }
+    }
+
+    private String previewText(PageKey key) {
+        try {
+            return texts.get(key, this::extractPageText);
+        } catch (BadRequestException e) {
+            // Keep the image and its existing visual question modes available when text cannot be extracted.
+            return "";
         }
     }
 
@@ -231,18 +257,8 @@ public class StudyDocumentService {
         return extractor.getText(slides.getSlides().get(page - 1));
     }
 
-    private static BufferedImage render(Source source, int page) throws IOException {
-        int index = page - 1;
-        Format format = source.document().format();
-        if (format == Format.PDF) {
-            try (PDDocument pdf = Loader.loadPDF(source.bytes())) {
-                var box = pdf.getPage(index).getCropBox();
-                PDFRenderer renderer = new PDFRenderer(pdf);
-                renderer.setSubsamplingAllowed(true);
-                return renderer.renderImage(index, (float) imageScale(box.getWidth(), box.getHeight()));
-            }
-        }
-        try (SlideShow<?, ?> slides = openSlides(format, source.bytes())) {
+    private static PagePreview renderSlide(Source source, int page, String pageText) throws IOException {
+        try (SlideShow<?, ?> slides = openSlides(source.document().format(), source.bytes())) {
             Dimension size = slides.getPageSize();
             double scale = imageScale(size.width, size.height);
             var image = new BufferedImage(Math.max(1, (int) Math.ceil(size.width * scale)),
@@ -255,16 +271,27 @@ public class StudyDocumentService {
                 graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
                 graphics.setRenderingHint(Drawable.DRAW_FACTORY, new PowerPointDrawFactory());
                 graphics.scale(scale, scale);
-                var slide = slides.getSlides().get(index);
+                var slide = slides.getSlides().get(page - 1);
                 if (slide instanceof XSLFSlide pptxSlide) {
                     PowerPointFormulaPreview.apply(pptxSlide);
                 }
                 PowerPointTextFit.apply(slide, graphics, size.height);
+                var textLayer = new PowerPointTextLayer(slide, graphics, image.getWidth(), image.getHeight(), pageText);
+                if (!pageText.isEmpty()) graphics.setRenderingHint(Drawable.DRAW_FACTORY, textLayer);
                 slide.draw(graphics);
-                return image;
+                return new PagePreview(encode(image, "png"), textLayer.boxes());
             } finally {
                 graphics.dispose();
+                image.flush();
             }
+        }
+    }
+
+    private static PagePreview encodePreview(BufferedImage image, List<TextBox> boxes) throws IOException {
+        try {
+            return new PagePreview(encode(image, "png"), boxes);
+        } finally {
+            image.flush();
         }
     }
 

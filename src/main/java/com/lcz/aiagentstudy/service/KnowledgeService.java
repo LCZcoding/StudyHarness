@@ -46,32 +46,38 @@ public class KnowledgeService {
     public record CreatedSection(UUID id, int sectionNo, String title, int chars, String summary) {
     }
 
-    public record CreatedDocument(String docTitle, List<CreatedSection> sections) {
+    public record CreatedDocument(UUID documentId, String docTitle, UUID folderId, List<CreatedSection> sections) {
     }
 
     /**
      * 粘贴与上传共用：一份文档 -> N 个章节。
      * 同名文档抛 400；切分超过 30 章也抛 400；某章摘要失败只把该章 summary 置空，不阻断落库。
      */
-    public CreatedDocument createDocument(UUID userId, String docTitle, String sourceUrl, String content) {
+    public CreatedDocument createDocument(UUID userId, String docTitle, String sourceUrl, String content,
+                                          UUID folderId) {
         if (knowledgeItemRepository.existsDocTitle(userId, docTitle)) {
             throw new BadRequestException("已存在同名文档，请改名后重新上传");
         }
 
-        List<DocumentSplitter.Section> sections = documentSplitter.split(docTitle, content);
-        List<CreatedSection> created = new ArrayList<>(sections.size());
+        List<KnowledgeItemRepository.NewSection> sections = documentSplitter.split(docTitle, content).stream()
+                .map(section -> new KnowledgeItemRepository.NewSection(section.title(), section.content(),
+                        summarizeQuietly(userId, section.content())))
+                .toList();
+        // 模型调用完成后再开始事务，文档和各章一次写入。
+        var document = knowledgeItemRepository.createDocument(userId, docTitle, folderId, sourceUrl, sections);
 
+        List<CreatedSection> created = new ArrayList<>(sections.size());
         for (int i = 0; i < sections.size(); i++) {
-            DocumentSplitter.Section section = sections.get(i);
-            int sectionNo = i + 1;
-            // 每章一次模型调用。失败只让这一章没有摘要，不影响其他章节
-            String summary = summarizeQuietly(userId, section.content());
-            UUID id = knowledgeItemRepository.createSection(
-                    userId, docTitle, sectionNo, section.title(), sourceUrl, section.content(), summary);
+            var section = sections.get(i);
+            UUID id = document.sectionIds().get(i);
             indexQuietly(id, userId, section.title(), section.content());
-            created.add(new CreatedSection(id, sectionNo, section.title(), section.content().length(), summary));
+            created.add(new CreatedSection(id, i + 1, section.title(), section.content().length(), section.summary()));
         }
-        return new CreatedDocument(docTitle, created);
+        return new CreatedDocument(document.id(), docTitle, folderId, created);
+    }
+
+    public void moveDocument(UUID userId, UUID documentId, UUID folderId) {
+        knowledgeItemRepository.moveDocument(userId, documentId, folderId);
     }
 
 //    public List<KnowledgeItemRow> list(UUID userId) {
@@ -82,8 +88,11 @@ public class KnowledgeService {
                               String summary, String status) {
     }
 
-    public record DocumentGroup(String docTitle, int sectionCount, int passedCount,
+    public record DocumentGroup(UUID documentId, String docTitle, UUID folderId, int sectionCount, int passedCount,
                                 List<SectionView> sections) {
+    }
+
+    private record DocumentKey(UUID id, String legacyTitle) {
     }
 
     /**
@@ -91,20 +100,23 @@ public class KnowledgeService {
      * 前端不再按 docTitle 二次分组。
      */
     public List<DocumentGroup> listDocuments(UUID userId) {
-        Map<String, List<KnowledgeItemRepository.SectionRow>> grouped = new LinkedHashMap<>();
+        Map<DocumentKey, List<KnowledgeItemRepository.SectionRow>> grouped = new LinkedHashMap<>();
         for (KnowledgeItemRepository.SectionRow row : knowledgeItemRepository.findAllByUserId(userId)) {
-            grouped.computeIfAbsent(row.docTitle(), key -> new ArrayList<>()).add(row);
+            var key = new DocumentKey(row.documentId(), row.documentId() == null ? row.docTitle() : null);
+            grouped.computeIfAbsent(key, ignored -> new ArrayList<>()).add(row);
         }
 
         List<DocumentGroup> result = new ArrayList<>(grouped.size());
-        grouped.forEach((docTitle, rows) -> {
+        for (var rows : grouped.values()) {
             List<SectionView> sections = rows.stream()
                     .map(row -> new SectionView(row.id(), row.sectionNo(), row.title(),
                             row.chars(), row.summary(), statusOf(row)))
                     .toList();
             int passed = (int) sections.stream().filter(s -> "PASSED".equals(s.status())).count();
-            result.add(new DocumentGroup(docTitle, sections.size(), passed, sections));
-        });
+            var first = rows.getFirst();
+            result.add(new DocumentGroup(first.documentId(), first.docTitle(), first.folderId(),
+                    sections.size(), passed, sections));
+        }
         return result;
     }
 

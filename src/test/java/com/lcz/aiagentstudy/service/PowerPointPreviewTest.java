@@ -44,12 +44,74 @@ class PowerPointPreviewTest {
         var source = new StudyDocumentRepository.Source(document, deck(format));
         when(repository.findOwnedSource(userId, id)).thenReturn(Optional.of(source));
 
-        byte[] bytes = new StudyDocumentService(repository).preview(userId, id, 1);
+        var service = new StudyDocumentService(repository);
+        byte[] bytes = service.preview(userId, id, 1);
         BufferedImage preview = ImageIO.read(new ByteArrayInputStream(bytes));
         assertThat(preview.getRGB(60, 90)).isEqualTo(Color.RED.getRGB());
         assertThat(preview.getRGB(240, 90)).isEqualTo(Color.BLUE.getRGB());
         assertThat(preview.getRGB(60, 210)).isEqualTo(Color.BLUE.getRGB());
         assertThat(preview.getRGB(240, 210)).isEqualTo(Color.RED.getRGB());
+        assertThat(service.textLayer(userId, id, 1)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Format.class, names = {"PPT", "PPTX"})
+    void mapsNativeTextToTheRenderedLineAndExactOccurrence(Format format) throws IOException {
+        var userId = UUID.randomUUID();
+        var id = UUID.randomUUID();
+        var repository = mock(StudyDocumentRepository.class);
+        var document = new StudyDocument(id, "text", format, 1, OffsetDateTime.now());
+        try (SlideShow<?, ?> slides = format == Format.PPT ? new HSLFSlideShow() : new XMLSlideShow()) {
+            slides.setPageSize(new Dimension(200, 180));
+            var slide = slides.createSlide();
+            var first = slide.createTextBox();
+            first.setAnchor(new Rectangle2D.Double(10, 15, 76, 60));
+            first.setWordWrap(true);
+            var line = first.setText("重复 node word word word");
+            line.setFontFamily("SansSerif");
+            line.setFontSize(16.0);
+
+            var second = slide.createTextBox();
+            second.setAnchor(new Rectangle2D.Double(105, 105, 90, 40));
+            var repeated = second.setText("重复 node");
+            repeated.setFontFamily("SansSerif");
+            repeated.setFontSize(16.0);
+            repeated.setFontColor(Color.RED);
+
+            var output = new ByteArrayOutputStream();
+            slides.write(output);
+            when(repository.findOwnedSource(userId, id)).thenReturn(Optional.of(
+                    new StudyDocumentRepository.Source(document, output.toByteArray())));
+        }
+
+        var service = new StudyDocumentService(repository);
+        var boxes = service.textLayer(userId, id, 1);
+        String text = service.text(userId, id, 1);
+        int firstNode = text.indexOf("node");
+        int secondNode = text.lastIndexOf("node");
+        var firstPosition = boxes.stream().filter(box -> box.start() == firstNode).findFirst().orElseThrow();
+        var secondPosition = boxes.stream().filter(box -> box.start() == secondNode).findFirst().orElseThrow();
+        var firstWord = boxes.stream().filter(box -> box.start() == text.indexOf("word")).findFirst().orElseThrow();
+        assertThat(firstNode).isLessThan(secondNode);
+        assertThat(boxes.getFirst().start()).isZero();
+        assertThat(text.substring(boxes.getFirst().start(), boxes.getFirst().end())).isEqualTo("重");
+        assertThat(firstPosition.x()).isLessThan(0.5f);
+        assertThat(firstWord.y()).isGreaterThan(firstPosition.y());
+        assertThat(secondPosition.x()).isGreaterThan(0.5f);
+        assertThat(secondPosition.y()).isGreaterThan(0.5f);
+
+        var preview = ImageIO.read(new ByteArrayInputStream(service.preview(userId, id, 1)));
+        boolean hasRedGlyph = false;
+        for (int x = (int) (secondPosition.x() * preview.getWidth());
+             x < (secondPosition.x() + secondPosition.width()) * preview.getWidth(); x++) {
+            for (int y = (int) (secondPosition.y() * preview.getHeight());
+                 y < (secondPosition.y() + secondPosition.height()) * preview.getHeight(); y++) {
+                int rgb = preview.getRGB(x, y);
+                hasRedGlyph |= (rgb & 0xFF0000) >= 0xC00000 && (rgb & 0x00FFFF) <= 0x4040;
+            }
+        }
+        assertThat(hasRedGlyph).isTrue();
+        verify(repository).findOwnedSource(userId, id);
     }
 
     @ParameterizedTest

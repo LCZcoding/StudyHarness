@@ -4,9 +4,9 @@
       <span class="brand">STUDY HARNESS</span>
       <div class="top-right">
         <span class="tag">应用中心 · APPLICATION HUB</span>
-        <!-- 登录态由 stores/auth.js 的 isAuthenticated 显式标记决定，不依赖 Cookie -->
         <template v-if="isAuthenticated">
           <span class="who">{{ currentUsername }}</span>
+          <span v-if="logoutError" class="logout-error" role="alert">{{ logoutError }}</span>
           <button type="button" class="logout-btn" :disabled="loggingOut" @click="handleLogout">
             {{ loggingOut ? '登出中…' : '登出' }}
           </button>
@@ -70,17 +70,17 @@ import { isAuthenticated, currentUsername, clearAuth } from '../stores/auth.js'
 import { logout } from '../api/auth.js'
 
 const loggingOut = ref(false)
+const logoutError = ref('')
 
 async function handleLogout() {
   loggingOut.value = true
+  logoutError.value = ''
   try {
     await logout()
-  } catch (e) {
-    // 登出接口是幂等的 204，即使请求失败也不该把用户卡在"已登录"界面：
-    // 前端标记照样清掉，服务端 session 最坏靠超时兜底。
-    console.error('[logout]', e?.message || e)
-  } finally {
     clearAuth()
+  } catch {
+    logoutError.value = '退出失败，请重试'
+  } finally {
     loggingOut.value = false
   }
 }
@@ -177,6 +177,11 @@ async function handleLogout() {
 .logout-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.logout-error {
+  color: #b42318;
+  font-size: 12px;
 }
 
 /* ---------- 内容区：水平 + 垂直双向居中 ---------- */

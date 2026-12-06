@@ -2,7 +2,7 @@
   <div class="document-reader">
     <header class="reader-head">
       <div class="document-heading">
-        <RouterLink class="back" :to="{ name: 'materials' }">← 资料库</RouterLink>
+        <RouterLink class="back" :to="{ name: 'materials', query: { folder: route.query.folder } }">← 资料库</RouterLink>
         <h1>{{ detail?.filename || '文档阅读' }}</h1>
       </div>
       <nav v-if="detail" class="pagination" aria-label="文档页码">
@@ -26,7 +26,7 @@
             <button type="button" class="control" :disabled="!previewUrl || asking" @click="pickWholePage">整页问 AI</button>
             <button
               type="button" class="control outline" :disabled="!previewUrl || asking" :aria-pressed="selecting"
-              @click="selecting = !selecting"
+              @click="toggleRegion"
             >{{ selecting ? '取消框选' : '框选问 AI' }}</button>
           </div>
         </div>
@@ -35,19 +35,48 @@
           <StudyPagePreview
             v-if="previewUrl" :key="previewUrl" :src="previewUrl" :label="'第 ' + page + ' ' + unit + '预览'"
             :selecting="selecting" :region="shownRegion" @region="pickRegion"
-          />
+            :text-boxes="pageText ? textBoxes : []" :page-text="pageText" :text-range="shownTextRange"
+            :text-selection-disabled="asking" @text-selection="setPreviewSelection"
+          >
+            <div
+              v-if="previewSelection" class="slide-ask" :class="{ 'slide-ask-open': inlineQuestion }"
+              :style="inlineQuestionPosition" @pointerdown.stop @keydown.esc.prevent.stop="closePreviewQuestion"
+            >
+              <p v-if="previewSelection.quote.length > MAX_TEXT_QUOTE" class="slide-ask-limit" role="status">
+                最多引用 {{ MAX_TEXT_QUOTE }} 字，请缩小选区。
+              </p>
+              <button v-else-if="!inlineQuestion" type="button" class="control send slide-ask-trigger" @click="pickPreviewText">
+                问 AI
+              </button>
+              <form v-else class="inline-composer" @submit.prevent="submit">
+                <div class="section-head">
+                  <label for="slide-question">问 AI</label>
+                  <button type="button" class="text-action" :disabled="asking" @click="closePreviewQuestion">取消</button>
+                </div>
+                <blockquote class="citation">{{ previewSelection.quote }}</blockquote>
+                <textarea
+                  id="slide-question" ref="inlineQuestionBox" v-model="question" rows="2" maxlength="500" :disabled="asking"
+                  aria-label="就选中文字提问" placeholder="你想了解什么？"
+                ></textarea>
+                <p v-if="askError" class="error" role="alert">{{ askError }}</p>
+                <button type="submit" class="control send" :disabled="!question.trim() || asking">
+                  {{ asking ? '正在生成批注…' : '生成批注' }}
+                </button>
+              </form>
+            </div>
+          </StudyPagePreview>
           <p v-else-if="previewError" class="notice" role="alert">{{ previewError }}</p>
           <p v-else class="notice" role="status">正在生成页面预览…</p>
         </div>
       </section>
 
-      <aside class="margin" aria-label="本页文字与批注">
+      <aside ref="margin" class="margin" aria-label="本页文字与批注">
         <section class="text-panel">
           <div class="section-head">
             <h2>本页文字</h2>
             <button
               v-if="draftSelection" type="button" class="text-action" :disabled="asking"
-              @pointerdown.prevent @click="pickText"
+              @pointerdown.prevent @click="pickText()"
             >引用所选文字 →</button>
           </div>
           <p v-if="textLoading" class="hint">正在提取文字…</p>
@@ -62,7 +91,7 @@
           </template>
         </section>
 
-        <form class="composer" @submit.prevent="submit">
+        <form v-if="!inlineQuestion && !choice?.parentId" class="composer" @submit.prevent="submit">
           <div class="section-head">
             <label for="document-question">问 AI</label>
             <button v-if="choice" type="button" class="text-action" :disabled="asking" @click="clearChoice">清除引用</button>
@@ -78,7 +107,7 @@
           </button>
         </form>
 
-        <section class="annotations">
+        <section class="annotations" @pointerup="readFollowUpSelection" @keyup="readFollowUpSelection">
           <div class="section-head">
             <h2>本页批注</h2>
             <span class="count">{{ pageAnnotations.length }}</span>
@@ -86,6 +115,7 @@
           <p v-if="annotationError" class="error" role="alert">{{ annotationError }}</p>
           <p v-if="annotationsLoading" class="hint">正在加载批注…</p>
           <p v-else-if="!annotationError && !pageAnnotations.length" class="hint">这页还没有批注。</p>
+          <p v-if="pageAnnotations.length" class="hint">在批注答案里选中文字即可继续追问。</p>
           <div v-for="note in pageAnnotations" :key="note.id" class="saved-card">
             <button
               v-if="note.blockKey !== 'p-' + page + '-v'"
@@ -93,12 +123,29 @@
               @click="locate(note)"
             >{{ Number.isInteger(textOffsetOf(note)) ? '定位文字' : '定位选区' }}</button>
             <AnnotationCard :annotation="note" :answer-limit="16000" @changed="loadAnnotations" @error="annotationError = $event">
-              <template #answer><DocumentAnnotationAnswer :text="note.answer" /></template>
+              <template #answer="{ annotation }">
+                <DocumentAnnotationAnswer :text="annotation.answer" :quotes="annotation.children.map(child => child.quote)" />
+              </template>
             </AnnotationCard>
           </div>
         </section>
       </aside>
     </main>
+    <form v-if="choice?.parentId" ref="followUpPanel" class="inline-composer follow-up-ask" :style="followUpPosition"
+      @submit.prevent="submit" @keydown.esc.prevent.stop="cancelFollowUp">
+      <div class="section-head">
+        <label for="document-follow-up">在解释里追问</label>
+        <button type="button" class="text-action" :disabled="asking" @click="cancelFollowUp">取消</button>
+      </div>
+      <blockquote class="citation">{{ choice.quote }}</blockquote>
+      <textarea id="document-follow-up" v-model="question" rows="3" maxlength="500" :disabled="asking"
+        placeholder="你想继续了解什么？" @keydown.ctrl.enter.prevent="submit" @keydown.meta.enter.prevent="submit"
+      ></textarea>
+      <p v-if="askError" class="error" role="alert">{{ askError }}</p>
+      <button type="submit" class="control send" :disabled="!question.trim() || asking">
+        {{ asking ? '正在追问…' : '追问' }}
+      </button>
+    </form>
   </div>
 </template>
 
@@ -108,9 +155,12 @@ import { useRoute, useRouter } from 'vue-router'
 import AnnotationCard from '../components/AnnotationCard.vue'
 import DocumentAnnotationAnswer from '../components/DocumentAnnotationAnswer.vue'
 import StudyPagePreview from '../components/StudyPagePreview.vue'
-import { getStudyDocument, getStudyPagePreview, getStudyPageText } from '../api/studyDocuments.js'
+import { getStudyDocument, getStudyPagePreview, getStudyPageText, getStudyPageTextLayer } from '../api/studyDocuments.js'
 import { ask, get as getAnnotations } from '../api/annotations.js'
 import { messageOf, redirectOn401 } from '../utils/apiError.js'
+import { computeAskPosition } from '../utils/annotationAskPosition.js'
+import { provideExpandedIds } from '../utils/annotationExpand.js'
+import { buildAnnotationTree, depthOf } from '../utils/annotationResolve.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -126,24 +176,33 @@ const page = computed(() => {
 const previewUrl = ref('')
 const previewError = ref('')
 const pageText = ref('')
+const textBoxes = ref([])
 const textLoading = ref(false)
 const textError = ref('')
 const textBox = ref(null)
 const previewBox = ref(null)
+const margin = ref(null)
 const questionBox = ref(null)
+const inlineQuestionBox = ref(null)
+const followUpPanel = ref(null)
+const followUpPosition = ref({})
 const selecting = ref(false)
 const draftSelection = ref(null)
+const previewSelection = ref(null)
+const inlineQuestion = ref(false)
 const choice = ref(null)
 const question = ref('')
 const asking = ref(false)
 const askError = ref('')
 const activeAnnotation = ref(null)
 const annotations = ref([])
+const expanded = provideExpandedIds()
 const annotationError = ref('')
 const annotationsLoading = ref(false)
 let annotationRequest = 0
 const previews = new Map()
 const PAGE_CACHE_SIZE = 8
+const MAX_TEXT_QUOTE = 300
 
 function loadPreview(documentId, number) {
   const hit = previews.get(number)
@@ -170,7 +229,9 @@ function loadPreview(documentId, number) {
 
 const pageOf = (note) => Number(/^p-(\d+)(?:-|$)/.exec(note.blockKey)?.[1])
 const textOffsetOf = (note) => Number(/^p-\d+-t-(\d+)$/.exec(note.blockKey)?.[1])
-const pageAnnotations = computed(() => annotations.value.filter(note => !note.parentId && pageOf(note) === page.value))
+const annotationTree = computed(() => buildAnnotationTree(annotations.value))
+const pageAnnotations = computed(() => [...annotationTree.value.values()]
+  .filter(note => !note.parentId && pageOf(note) === page.value))
 const counts = computed(() => {
   const result = new Map()
   for (const note of annotations.value) {
@@ -180,16 +241,28 @@ const counts = computed(() => {
   }
   return result
 })
-const textSegments = computed(() => {
+const savedTextRange = computed(() => {
   const note = activeAnnotation.value
   const offset = note ? textOffsetOf(note) : choice.value?.offset
   const quote = note?.quote || choice.value?.quote
+  if (!Number.isInteger(offset) || !quote || !pageText.value.startsWith(quote, offset)) return null
+  return { offset, end: offset + quote.length, quote }
+})
+const shownTextRange = computed(() => previewSelection.value || savedTextRange.value)
+const inlineQuestionPosition = computed(() => {
+  const { x, y, height } = previewSelection.value
+  const above = y > 0.55
+  return { '--ask-x': `${x * 100}%`, '--ask-y': `${(above ? y : y + height) * 100}%`,
+    '--ask-shift': above ? 'calc(-100% - 6px)' : '6px' }
+})
+const textSegments = computed(() => {
   const text = pageText.value
-  if (!Number.isInteger(offset) || !quote || !text.startsWith(quote, offset)) return [{ text, hit: false }]
+  if (!savedTextRange.value) return [{ text, hit: false }]
+  const { offset, end, quote } = savedTextRange.value
   return [
     { text: text.slice(0, offset), hit: false },
     { text: quote, hit: true },
-    { text: text.slice(offset + quote.length), hit: false }
+    { text: text.slice(end), hit: false }
   ]
 })
 const shownRegion = computed(() => {
@@ -210,6 +283,7 @@ watch(id, async (documentId, _, onCleanup) => {
   detail.value = null
   detailError.value = ''
   annotations.value = []
+  expanded.clear()
   if (!documentId) return
   loadAnnotations()
   try {
@@ -232,6 +306,7 @@ watch([() => detail.value?.id, page], ([documentId, number], _, onCleanup) => {
   previewUrl.value = ''
   previewError.value = ''
   pageText.value = ''
+  textBoxes.value = []
   textError.value = ''
   textLoading.value = !!documentId
   question.value = ''
@@ -257,6 +332,13 @@ watch([() => detail.value?.id, page], ([documentId, number], _, onCleanup) => {
   }).finally(() => {
     if (!signal.aborted) textLoading.value = false
   })
+  if (detail.value.format !== 'PDF') {
+    getStudyPageTextLayer(documentId, number, signal).then(({ boxes }) => {
+      if (!signal.aborted) textBoxes.value = boxes
+    }).catch(e => {
+      if (!signal.aborted) redirectOn401(e, router, route)
+    })
+  }
 }, { immediate: true })
 
 async function loadAnnotations() {
@@ -269,6 +351,7 @@ async function loadAnnotations() {
     if (request === annotationRequest && documentId === id.value) {
       annotations.value = rows
       activeAnnotation.value = rows.find(note => note.id === activeAnnotation.value?.id) || null
+      if (choice.value?.parentId && !annotationTree.value.has(choice.value.parentId)) cancelFollowUp()
     }
   } catch (e) {
     if (request === annotationRequest && documentId === id.value && !redirectOn401(e, router, route)) {
@@ -300,24 +383,111 @@ function readSelection() {
   draftSelection.value = { quote, offset }
 }
 
-function choose(selection) {
+function readFollowUpSelection(event) {
+  if (asking.value || event.target.closest?.('button, textarea, input')) return
+  const selection = window.getSelection()
+  if (!selection?.rangeCount || selection.isCollapsed) return
+  const answerOf = node => (node instanceof Element ? node : node?.parentElement)?.closest('.answer')
+  const answer = answerOf(selection.anchorNode)
+  if (!answer || answer !== answerOf(selection.focusNode) || !event.currentTarget.contains(answer)) return
+
+  const parentId = Number(answer.closest('[data-annotation-id]')?.dataset.annotationId)
+  const parent = annotationTree.value.get(parentId)
+  const quote = selection.toString().trim()
+  if (!parent || !quote) return
+  if (quote.length > MAX_TEXT_QUOTE || depthOf(annotations.value, parentId) >= 8) {
+    annotationError.value = quote.length > MAX_TEXT_QUOTE
+      ? '选中的文字最多 300 字，请选短一点'
+      : '追问链最多 8 层'
+    return
+  }
+
+  const range = selection.getRangeAt(0).cloneRange()
+  selection.removeAllRanges()
+  closePreviewQuestion()
+  selecting.value = false
+  draftSelection.value = null
+  annotationError.value = ''
+  askError.value = ''
+  question.value = ''
+  choice.value = { key: parent.blockKey, quote, parentId, range }
+}
+
+watch(() => choice.value?.range, (range, _, onCleanup) => {
+  if (!range || !followUpPanel.value) return
+  const position = () => {
+    const selection = range.getBoundingClientRect()
+    const rail = margin.value.getBoundingClientRect()
+    const panel = followUpPanel.value.getBoundingClientRect()
+    const { left, top } = computeAskPosition({
+      viewport: { width: window.innerWidth, height: window.innerHeight }, selection, rail, panel
+    })
+    followUpPosition.value = { left: `${left}px`, top: `${top}px` }
+  }
+  position()
+  followUpPanel.value.querySelector('textarea')?.focus({ preventScroll: true })
+  window.addEventListener('scroll', position, true)
+  window.addEventListener('resize', position)
+  onCleanup(() => {
+    window.removeEventListener('scroll', position, true)
+    window.removeEventListener('resize', position)
+  })
+}, { flush: 'post' })
+
+function cancelFollowUp() {
+  if (asking.value) return
+  choice.value = null
+  question.value = ''
+  askError.value = ''
+}
+
+function choose(selection, besidePreview = false) {
+  if (!besidePreview) closePreviewQuestion()
+  if (choice.value?.parentId) cancelFollowUp()
   choice.value = selection
   selecting.value = false
   draftSelection.value = null
   activeAnnotation.value = null
   askError.value = ''
-  nextTick(() => questionBox.value?.focus())
+  nextTick(() => (besidePreview ? inlineQuestionBox : questionBox).value?.focus())
 }
 
-function pickText() {
-  if (!draftSelection.value) return
-  const { quote, offset } = draftSelection.value
-  if (quote.length > 300) {
-    askError.value = '一次最多引用 300 字，请缩小选中文字的范围。'
+function pickText(selection = draftSelection.value, besidePreview = false) {
+  if (!selection) return
+  const { quote, offset } = selection
+  if (quote.length > MAX_TEXT_QUOTE) {
+    askError.value = `一次最多引用 ${MAX_TEXT_QUOTE} 字，请缩小选中文字的范围。`
     return
   }
   window.getSelection()?.removeAllRanges()
-  choose({ quote, offset, key: ['p', page.value, 't', offset].join('-') })
+  choose({ quote, offset, key: ['p', page.value, 't', offset].join('-') }, besidePreview)
+}
+
+function setPreviewSelection(selection) {
+  if (asking.value) return
+  closePreviewQuestion()
+  previewSelection.value = selection
+  if (selection) activeAnnotation.value = null
+}
+
+function pickPreviewText() {
+  inlineQuestion.value = true
+  pickText(previewSelection.value, true)
+}
+
+function closePreviewQuestion() {
+  if (asking.value) return
+  if (inlineQuestion.value) {
+    choice.value = null
+    askError.value = ''
+  }
+  inlineQuestion.value = false
+  previewSelection.value = null
+}
+
+function toggleRegion() {
+  closePreviewQuestion()
+  selecting.value = !selecting.value
 }
 
 function pickWholePage() {
@@ -333,6 +503,8 @@ function pickRegion(region) {
 }
 
 function clearChoice() {
+  inlineQuestion.value = false
+  previewSelection.value = null
   choice.value = null
   selecting.value = false
   draftSelection.value = null
@@ -341,11 +513,14 @@ function clearChoice() {
 }
 
 function locate(note) {
+  closePreviewQuestion()
+  if (choice.value?.parentId) cancelFollowUp()
   selecting.value = false
   activeAnnotation.value = note
-  const target = Number.isInteger(textOffsetOf(note)) ? textBox.value : previewBox.value
   nextTick(() => {
-    const anchor = target?.querySelector('mark') || target
+    const anchor = Number.isInteger(textOffsetOf(note))
+      ? previewBox.value?.querySelector('.slide-text-highlight') || textBox.value?.querySelector('mark') || textBox.value
+      : previewBox.value
     anchor?.scrollIntoView({ block: 'nearest' })
   })
 }
@@ -354,18 +529,25 @@ async function submit() {
   if (!choice.value || !question.value.trim() || asking.value) return
   const documentId = id.value
   const number = page.value
-  const { key, quote } = choice.value
+  const showAnswer = inlineQuestion.value
+  const { key, quote, parentId } = choice.value
   asking.value = true
   askError.value = ''
   try {
-    const note = await ask({ targetType: 'DOCUMENT', targetId: documentId, blockKey: key, quote, question: question.value.trim() })
+    const note = await ask({ targetType: 'DOCUMENT', targetId: documentId, blockKey: key, quote,
+      question: question.value.trim(), parentId })
     if (id.value !== documentId) return
     if (page.value === number) {
+      const original = activeAnnotation.value
       question.value = ''
       clearChoice()
-      activeAnnotation.value = note
+      activeAnnotation.value = parentId ? original : note
+      if (parentId) expanded.openAll([parentId])
     }
     annotations.value = [...annotations.value.filter(row => row.id !== note.id), note]
+    if ((showAnswer || parentId) && page.value === number) {
+      nextTick(() => margin.value?.querySelector(`[data-annotation-id="${note.id}"]`)?.scrollIntoView({ block: 'nearest' }))
+    }
     loadAnnotations()
   } catch (e) {
     if (id.value === documentId && !redirectOn401(e, router, route) && page.value === number) {
@@ -442,6 +624,32 @@ h1 {
 }
 .outline { color: var(--accent); border-color: #cbb68f; }
 .desk { padding: 6px clamp(14px, 3vw, 32px) 26px; }
+.slide-ask {
+  --ask-width: 5rem;
+  position: absolute;
+  z-index: 1;
+  left: clamp(0px, var(--ask-x), max(0px, calc(100% - var(--ask-width))));
+  top: var(--ask-y);
+  transform: translateY(var(--ask-shift));
+  max-width: 100%;
+}
+.slide-ask-open { --ask-width: 18rem; width: min(100%, var(--ask-width)); }
+.follow-up-ask {
+  position: fixed;
+  z-index: 5;
+  width: min(340px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+}
+.slide-ask-trigger { margin: 0; white-space: nowrap; box-shadow: 0 2px 8px #29271f38; }
+.inline-composer, .slide-ask-limit {
+  padding: 10px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 3px 14px #29271f38;
+}
+.slide-ask-limit { width: max-content; max-width: 13rem; margin: 0; color: var(--accent); font-size: 12px; }
 .selection-hint, .notice { margin: 0; padding: 4px 16px 12px; color: var(--muted); font-size: 13px; }
 .notice { padding: 22px 16px; text-align: center; }
 .margin { background: var(--panel); border-left: 1px solid var(--edge); }
@@ -477,7 +685,7 @@ h1 {
   white-space: pre-wrap;
   font-size: 12px;
 }
-.composer textarea {
+.composer textarea, .inline-composer textarea {
   display: block;
   width: 100%;
   margin-top: 10px;

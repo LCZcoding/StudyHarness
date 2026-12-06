@@ -1,3 +1,5 @@
+import { clearAuth } from '../stores/auth.js'
+
 /**
  * 统一处理接口错误，避免每个页面各写一遍 401 判断。
  *
@@ -6,8 +8,11 @@
  * 不在此处拼接业务文案 —— 文案归属仍在产生拒绝的那一端。
  */
 export function redirectOn401(error, router, route) {
-  if (error?.response?.status !== 401) return false
-  router.push({ name: 'login', query: { redirect: route.fullPath } })
+  if ((error?.response?.status ?? error?.status) !== 401) return false
+  clearAuth()
+  if (route.meta?.requiresAuth) {
+    router.replace({ name: 'login', query: { redirect: route.fullPath } })
+  }
   return true
 }
 

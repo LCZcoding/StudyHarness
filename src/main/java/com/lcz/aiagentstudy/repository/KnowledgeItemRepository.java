@@ -1,11 +1,15 @@
 package com.lcz.aiagentstudy.repository;
 
+import com.lcz.aiagentstudy.exception.BadRequestException;
+import com.lcz.aiagentstudy.exception.ForbiddenException;
 import com.lcz.aiagentstudy.model.KnowledgeItemRow;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,15 +27,45 @@ public class KnowledgeItemRepository {
 //                UUID.class, userId, title, sourceUrl, content, summary);
 //    }
 
-    // 创建章节
-    public UUID createSection(UUID userId, String docTitle, int sectionNo, String title,
-                              String sourceUrl, String content, String summary) {
+    public record NewSection(String title, String content, String summary) {
+    }
+
+    public record StoredDocument(UUID id, List<UUID> sectionIds) {
+    }
+
+    @Transactional
+    public StoredDocument createDocument(UUID userId, String title, UUID folderId, String sourceUrl,
+                                         List<NewSection> sections) {
+        UUID documentId = jdbcTemplate.query("""
+                insert into t_knowledge_document (user_id, title, folder_id) values (?, ?, ?)
+                on conflict (user_id, title) do nothing returning id
+                """, (rs, rowNum) -> rs.getObject("id", UUID.class), userId, title, folderId)
+                .stream().findFirst()
+                .orElseThrow(() -> new BadRequestException("已存在同名文档，请改名后重新上传"));
+
+        List<UUID> ids = new ArrayList<>(sections.size());
+        for (int i = 0; i < sections.size(); i++) {
+            ids.add(createSection(userId, documentId, title, i + 1, sourceUrl, sections.get(i)));
+        }
+        return new StoredDocument(documentId, ids);
+    }
+
+    private UUID createSection(UUID userId, UUID documentId, String docTitle, int sectionNo,
+                               String sourceUrl, NewSection section) {
         return jdbcTemplate.queryForObject("""
                             insert into t_knowledge_item
-                                (user_id, doc_title, section_no, title, source_url, content, summary)
-                            values (?, ?, ?, ?, ?, ?, ?) returning id
+                                (user_id, document_id, doc_title, section_no, title, source_url, content, summary)
+                            values (?, ?, ?, ?, ?, ?, ?, ?) returning id
                             """,
-                UUID.class, userId, docTitle, sectionNo, title, sourceUrl, content, summary);
+                UUID.class, userId, documentId, docTitle, sectionNo, section.title(),
+                sourceUrl, section.content(), section.summary());
+    }
+
+    public void moveDocument(UUID userId, UUID documentId, UUID folderId) {
+        int updated = jdbcTemplate.update("""
+                update t_knowledge_document set folder_id = ? where user_id = ? and id = ?
+                """, folderId, userId, documentId);
+        if (updated == 0) throw new ForbiddenException("资料不存在或无权访问");
     }
 
     /** 同名检查：同一用户下 doc_title 不能重复。历史行 doc_title 为空，用 title 兜底。 */
@@ -65,7 +99,8 @@ public class KnowledgeItemRepository {
 //    }
 
     /** 资料页列表的一行：章节元数据 + 出题/作答计数，三态由 Service 推导。 */
-    public record SectionRow(UUID id, String docTitle, int sectionNo, String title, String sourceUrl,
+    public record SectionRow(UUID id, UUID documentId, UUID folderId, String docTitle,
+                             int sectionNo, String title, String sourceUrl,
                              String summary, int chars, int quizCount, int answeredCount,
                              boolean allPassed, OffsetDateTime createdAt) {
     }
@@ -88,7 +123,7 @@ public class KnowledgeItemRepository {
                               from t_test_record tr
                              order by tr.question_id, tr.id desc
                         )
-                        select ki.id,
+                        select ki.id, ki.document_id, kd.folder_id,
                                coalesce(ki.doc_title, ki.title) as doc_title,
                                coalesce(ki.section_no, 1)       as section_no,
                                ki.title, ki.source_url, ki.summary, ki.created_at,
@@ -97,15 +132,21 @@ public class KnowledgeItemRepository {
                                count(l.question_id)  as answered_count,
                                coalesce(bool_and(l.verdict = 'PASS'), false) as all_passed
                           from t_knowledge_item ki
+                          left join t_knowledge_document kd on kd.id = ki.document_id and kd.user_id = ki.user_id
                           left join quiz qz  on qz.knowledge_item_id = ki.id
                           left join latest l on l.question_id = qz.question_id
                          where ki.user_id = ?
-                         group by ki.id
-                         order by max(ki.created_at) over (partition by coalesce(ki.doc_title, ki.title)) desc,
+                         group by ki.id, kd.id
+                         order by max(ki.created_at) over (
+                                      partition by ki.document_id,
+                                          case when ki.document_id is null then coalesce(ki.doc_title, ki.title) end
+                                  ) desc,
                                   doc_title, section_no
                         """,
                 (rs, rowNum) -> new SectionRow(
                         rs.getObject("id", UUID.class),
+                        rs.getObject("document_id", UUID.class),
+                        rs.getObject("folder_id", UUID.class),
                         rs.getString("doc_title"),
                         rs.getInt("section_no"),
                         rs.getString("title"),
@@ -121,7 +162,7 @@ public class KnowledgeItemRepository {
 
     public Optional<KnowledgeItemRow> findById(UUID id) {
         List<KnowledgeItemRow> rows = jdbcTemplate.query("""
-                        select id,
+                        select id, document_id,
                                coalesce(doc_title, title) as doc_title,
                                coalesce(section_no, 1)    as section_no,
                                title, source_url, content, summary, created_at
@@ -130,6 +171,7 @@ public class KnowledgeItemRepository {
                         """,
                 (rs, rowNum) -> new KnowledgeItemRow(
                         rs.getObject("id", UUID.class),
+                        rs.getObject("document_id", UUID.class),
                         rs.getString("doc_title"),
                         rs.getInt("section_no"),
                         rs.getString("title"),

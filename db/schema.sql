@@ -2,15 +2,16 @@
 -- StudyHarness · 数据库建表脚本
 -- 目标库：ai_agent_study（PostgreSQL 16）
 --
--- 【结构版本】V3（可批注 PDF 和 PowerPoint）
+-- 【结构版本】V4（资料文件夹）
 --   空库执行 db/schema.sql；已有数据库按顺序执行尚未应用的迁移。
 --
 -- 执行顺序不可颠倒（外键依赖）：t_user -> t_conversation -> t_message
 -- 本脚本面向「空库一次性建全」：所有语句都是 CREATE ... IF NOT EXISTS，不会补列、不会改约束。
 --
--- 空库执行本脚本可得到全部 12 张业务表（t_user / t_conversation / t_message /
+-- 空库执行本脚本可得到全部 14 张业务表（t_user / t_conversation / t_message /
 -- t_knowledge_item / t_knowledge_point / t_question / t_test_record /
--- t_review_schedule / t_ai_call / t_help_turn / t_annotation / t_study_document）。
+-- t_review_schedule / t_ai_call / t_help_turn / t_annotation / t_study_document /
+-- t_material_folder / t_knowledge_document）。
 -- 但 vector_store 表（RAG 用）不在本脚本内：由 Spring AI 的 PgVectorStore 启动时创建，
 -- 前提是目标库已安装扩展。
 --
@@ -65,6 +66,25 @@ CREATE INDEX IF NOT EXISTS idx_message_conversation
 -- 面向空库：不含补列用的 ALTER
 -- ============================================================
 
+CREATE TABLE IF NOT EXISTS t_material_folder (
+    id         UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id    UUID         NOT NULL REFERENCES t_user(id),
+    name       VARCHAR(100) NOT NULL,
+    UNIQUE (user_id, id),
+    UNIQUE (user_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS t_knowledge_document (
+    id         UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id    UUID         NOT NULL REFERENCES t_user(id),
+    title      VARCHAR(100) NOT NULL,
+    folder_id  UUID,
+    UNIQUE (user_id, id),
+    UNIQUE (user_id, title),
+    CONSTRAINT fk_knowledge_document_folder FOREIGN KEY (user_id, folder_id)
+        REFERENCES t_material_folder(user_id, id)
+);
+
 -- 1) 资料：summary 是上传时生成的一句话摘要，模型失败时可为空
 CREATE TABLE IF NOT EXISTS t_knowledge_item (
     id         UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -79,7 +99,10 @@ CREATE TABLE IF NOT EXISTS t_knowledge_item (
     -- 允许为空是为了兼容更早的历史行；代码用 coalesce(doc_title, title) /
     -- coalesce(section_no, 1) 兜底。真实库 9 条资料章这两列全部有值。
     doc_title  VARCHAR(100),
-    section_no INT
+    section_no INT,
+    document_id UUID,
+    CONSTRAINT fk_knowledge_item_document FOREIGN KEY (user_id, document_id)
+        REFERENCES t_knowledge_document(user_id, id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_knowledge_item_user ON t_knowledge_item(user_id);
@@ -204,7 +227,10 @@ CREATE TABLE IF NOT EXISTS t_study_document (
     format      VARCHAR(4)   NOT NULL CHECK (format IN ('PDF','PPT','PPTX')),
     page_count  INT          NOT NULL CHECK (page_count BETWEEN 1 AND 200),
     file_bytes  BYTEA        NOT NULL,
-    created_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    folder_id   UUID,
+    CONSTRAINT fk_study_document_folder FOREIGN KEY (user_id, folder_id)
+        REFERENCES t_material_folder(user_id, id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_study_document_user_time
@@ -213,7 +239,7 @@ CREATE INDEX IF NOT EXISTS idx_study_document_user_time
 -- ============================================================
 -- 自检：执行完上面全部语句后可跑这一段确认结果
 -- ============================================================
--- ① 应列出 12 张业务表（若已启用 pgvector，还会多出 vector_store）
+-- ① 应列出 14 张业务表（若已启用 pgvector，还会多出 vector_store）
 -- select tablename from pg_tables where schemaname = 'public' order by tablename;
 --
 -- ② 查看显式业务索引

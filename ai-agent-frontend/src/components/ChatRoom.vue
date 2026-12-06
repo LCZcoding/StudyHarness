@@ -166,10 +166,15 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { streamChat } from '../api/chatStream.js'
+import { redirectOn401 } from '../utils/apiError.js'
 import { renderMarkdown } from '../utils/markdown.js'
 import { noteCardOf } from '../utils/noteCard.js'
 import BrandMark from './BrandMark.vue'
+
+const route = useRoute()
+const router = useRouter()
 
 const props = defineProps({
   // 主题：guide（浅色答疑）/ manus（科技深色，当前无路由使用，留给后续工具调用接入）
@@ -320,6 +325,10 @@ async function send(picked) {
   const onDone = () => finish()
 
   const onError = (err) => {
+    if (redirectOn401(err, router, route)) {
+      finish()
+      return
+    }
     aiMsg.content = hasDelta
       ? `${aiMsg.content}\n（连接中断，以上为已接收内容）`
       : `（${err.message}）`

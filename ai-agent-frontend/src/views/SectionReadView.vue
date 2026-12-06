@@ -6,7 +6,9 @@
       :subtitle="subtitle"
     >
       <template #actions>
-        <button type="button" class="btn" @click="router.push('/materials')">返回资料库</button>
+        <button type="button" class="btn" @click="router.push({ name: 'materials', query: { folder: route.query.folder } })">
+          返回资料库
+        </button>
       </template>
     </PageHeader>
 
@@ -108,9 +110,11 @@ const subtitle = computed(() => {
 })
 
 // 当前章节所属文档：用于「第 N / M 章」与上一章 / 下一章
-const doc = computed(() =>
-  docs.value.find((d) => d.docTitle === detail.value?.docTitle) || null
-)
+const doc = computed(() => {
+  if (!detail.value) return null
+  const { documentId, docTitle } = detail.value
+  return docs.value.find((entry) => documentId ? entry.documentId === documentId : entry.docTitle === docTitle) || null
+})
 const currentIndex = computed(() => {
   if (!doc.value || !detail.value) return -1
   return doc.value.sections.findIndex(
@@ -172,7 +176,11 @@ async function load(id) {
 
 function goSection(section) {
   if (!section) return
-  router.push({ name: 'section-read', params: { knowledgeItemId: section.knowledgeItemId } })
+  router.push({
+    name: 'section-read',
+    params: { knowledgeItemId: section.knowledgeItemId },
+    query: { folder: route.query.folder }
+  })
 }
 
 async function detect() {
