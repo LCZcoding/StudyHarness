@@ -4,19 +4,64 @@ import com.lcz.aiagentstudy.exception.BadRequestException;
 import com.lcz.aiagentstudy.exception.ForbiddenException;
 import com.lcz.aiagentstudy.model.KnowledgeItemRow;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
+@Slf4j
 @Repository
 @RequiredArgsConstructor
 public class KnowledgeItemRepository {
+    // 远端链路曾在 SQL 文本超过约 1.2 KB 时整条查询读超时，压缩空白后同一语句可稳定返回。
+    // 这里把 SQL 控制在 1200 字节以内（单测兜底）；若再次超时，先对照日志里的 sqlBytes。
+    private static final String LIST_SECTIONS_SQL = """
+            with quiz as (
+                select q.id as question_id, q.knowledge_item_id
+                  from t_question q
+                  join t_message m      on m.id = q.message_id
+                  join t_conversation c on c.id = m.conversation_id
+                 where c.mode = 'SELF_TEST'
+            ),
+            latest as (
+                select distinct on (tr.question_id) tr.question_id, tr.verdict
+                  from t_test_record tr
+                 order by tr.question_id, tr.id desc
+            )
+            select ki.id, ki.document_id, kd.folder_id,
+                   coalesce(ki.doc_title, ki.title) as doc_title,
+                   coalesce(ki.section_no, 1)       as section_no,
+                   ki.title, ki.source_url, ki.summary, ki.created_at,
+                   length(ki.content)    as chars,
+                   count(qz.question_id) as quiz_count,
+                   count(l.question_id)  as answered_count,
+                   coalesce(bool_and(l.verdict = 'PASS'), false) as all_passed
+              from t_knowledge_item ki
+              left join t_knowledge_document kd on kd.id = ki.document_id and kd.user_id = ki.user_id
+              left join quiz qz  on qz.knowledge_item_id = ki.id
+              left join latest l on l.question_id = qz.question_id
+             where ki.user_id = ?
+             group by ki.id, kd.id
+             order by max(ki.created_at) over (
+                          partition by ki.document_id,
+                              case when ki.document_id is null then coalesce(ki.doc_title, ki.title) end
+                      ) desc,
+                      doc_title, section_no
+            """.lines().map(String::strip).collect(Collectors.joining(" "));
+
+    private static final int LIST_SECTIONS_SQL_BYTES =
+            LIST_SECTIONS_SQL.getBytes(StandardCharsets.UTF_8).length;
+
     private final JdbcTemplate jdbcTemplate;
 
 //    public UUID create(UUID userId, String title, String sourceUrl, String content, String summary) {
@@ -110,54 +155,40 @@ public class KnowledgeItemRepository {
      * REVIEW 会话产生的题不参与章节三态（product-spec.md 10.5）。
      */
     public List<SectionRow> findAllByUserId(UUID userId) {
-        return jdbcTemplate.query("""
-                        with quiz as (
-                            select q.id as question_id, q.knowledge_item_id
-                              from t_question q
-                              join t_message m      on m.id = q.message_id
-                              join t_conversation c on c.id = m.conversation_id
-                             where c.mode = 'SELF_TEST'
-                        ),
-                        latest as (
-                            select distinct on (tr.question_id) tr.question_id, tr.verdict
-                              from t_test_record tr
-                             order by tr.question_id, tr.id desc
-                        )
-                        select ki.id, ki.document_id, kd.folder_id,
-                               coalesce(ki.doc_title, ki.title) as doc_title,
-                               coalesce(ki.section_no, 1)       as section_no,
-                               ki.title, ki.source_url, ki.summary, ki.created_at,
-                               length(ki.content)    as chars,
-                               count(qz.question_id) as quiz_count,
-                               count(l.question_id)  as answered_count,
-                               coalesce(bool_and(l.verdict = 'PASS'), false) as all_passed
-                          from t_knowledge_item ki
-                          left join t_knowledge_document kd on kd.id = ki.document_id and kd.user_id = ki.user_id
-                          left join quiz qz  on qz.knowledge_item_id = ki.id
-                          left join latest l on l.question_id = qz.question_id
-                         where ki.user_id = ?
-                         group by ki.id, kd.id
-                         order by max(ki.created_at) over (
-                                      partition by ki.document_id,
-                                          case when ki.document_id is null then coalesce(ki.doc_title, ki.title) end
-                                  ) desc,
-                                  doc_title, section_no
-                        """,
-                (rs, rowNum) -> new SectionRow(
-                        rs.getObject("id", UUID.class),
-                        rs.getObject("document_id", UUID.class),
-                        rs.getObject("folder_id", UUID.class),
-                        rs.getString("doc_title"),
-                        rs.getInt("section_no"),
-                        rs.getString("title"),
-                        rs.getString("source_url"),
-                        rs.getString("summary"),
-                        rs.getInt("chars"),
-                        rs.getInt("quiz_count"),
-                        rs.getInt("answered_count"),
-                        rs.getBoolean("all_passed"),
-                        rs.getObject("created_at", OffsetDateTime.class)),
-                userId);
+        long startedAt = System.nanoTime();
+        log.info("资料列表查询下发: userId={}, sqlBytes={}", userId, LIST_SECTIONS_SQL_BYTES);
+        try {
+            List<SectionRow> rows = jdbcTemplate.query(LIST_SECTIONS_SQL,
+                    (rs, rowNum) -> new SectionRow(
+                            rs.getObject("id", UUID.class),
+                            rs.getObject("document_id", UUID.class),
+                            rs.getObject("folder_id", UUID.class),
+                            rs.getString("doc_title"),
+                            rs.getInt("section_no"),
+                            rs.getString("title"),
+                            rs.getString("source_url"),
+                            rs.getString("summary"),
+                            rs.getInt("chars"),
+                            rs.getInt("quiz_count"),
+                            rs.getInt("answered_count"),
+                            rs.getBoolean("all_passed"),
+                            rs.getObject("created_at", OffsetDateTime.class)),
+                    userId);
+            log.info("资料列表查询返回: userId={}, rows={}, elapsed={}ms",
+                    userId, rows.size(), elapsedMs(startedAt));
+            return rows;
+        } catch (RuntimeException error) {
+            // 连接池拿不到连接、socket 读超时、SQL 报错都会走到这里；SQLState 便于区分是哪一类。
+            Throwable root = NestedExceptionUtils.getMostSpecificCause(error);
+            String sqlState = root instanceof SQLException sqlError ? sqlError.getSQLState() : "-";
+            log.error("资料列表查询失败: userId={}, sqlBytes={}, sqlState={}, elapsed={}ms",
+                    userId, LIST_SECTIONS_SQL_BYTES, sqlState, elapsedMs(startedAt), error);
+            throw error;
+        }
+    }
+
+    private static long elapsedMs(long startedAt) {
+        return (System.nanoTime() - startedAt) / 1_000_000;
     }
 
     public Optional<KnowledgeItemRow> findById(UUID id) {
