@@ -9,8 +9,8 @@ import request from './request'
  * 注意：服务端会逐章调模型生成摘要，响应要等所有章节处理完才返回，
  * 章节多时可能 1~2 分钟。调用方必须给「已等待 N 秒」这类真实反馈。
  */
-export const createItem = (title, content, folderId) =>
-  request.post('/knowledge-items', { title, content, folderId })
+export const createItem = (title, content, folderId, sourceFilename) =>
+  request.post('/knowledge-items', { title, content, folderId, sourceFilename })
 
 /**
  * 上传 .md / .txt / .pdf，同样按标题切章

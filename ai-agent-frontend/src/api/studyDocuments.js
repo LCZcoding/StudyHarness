@@ -4,13 +4,13 @@ const root = '/study-documents'
 
 export const listStudyDocuments = () => request.get(root)
 export const getStudyDocument = (id) => request.get(root + '/' + id)
+export const studyDocumentUrl = (id) => `/api${root}/${id}`
+export const studyPdfUrl = (id) => `${studyDocumentUrl(id)}/preview-pdf`
+export const studySlidePageUrl = (id, page) => `${studyDocumentUrl(id)}/pages/${page}/slide-page`
 export const moveStudyDocument = (id, folderId) => request.patch(`${root}/${id}/folder`, { folderId })
+export const deleteStudyDocument = (id) => request.delete(`${root}/${id}`)
 export const getStudyPageText = (id, page, signal) =>
   request.get(root + '/' + id + '/pages/' + page + '/text', { signal })
-export const getStudyPageTextLayer = (id, page, signal) =>
-  request.get(root + '/' + id + '/pages/' + page + '/text-layer', { signal })
-export const getStudyPagePreview = (id, page, signal) =>
-  request.get(root + '/' + id + '/pages/' + page + '/preview', { responseType: 'blob', signal })
 
 export function importStudyDocument(file, folderId) {
   const form = new FormData()

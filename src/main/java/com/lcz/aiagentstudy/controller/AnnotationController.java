@@ -8,8 +8,11 @@ import com.lcz.aiagentstudy.web.CurrentUserResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -39,11 +42,22 @@ public class AnnotationController {
     }
 
     /** #5 生成批注。AskRequest 定义在 Service 内，@Valid 由参数绑定阶段触发。 */
-    @PostMapping("/ask")
+    @PostMapping(value = "/ask", consumes = MediaType.APPLICATION_JSON_VALUE)
     public AnnotationRow ask(@Valid @RequestBody AnnotationService.AskRequest req,
                              HttpServletRequest request) {
         UUID userId = currentUserResolver.requireUserId(request);
         return annotationService.ask(userId, req);
+    }
+
+    @PostMapping(value = "/ask", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public AnnotationRow askWithImage(@Valid @RequestPart("request") AnnotationService.AskRequest req,
+                                      @RequestPart("image") MultipartFile image,
+                                      HttpServletRequest request) throws IOException {
+        UUID userId = currentUserResolver.requireUserId(request);
+        if (image.isEmpty() || image.getSize() > AnnotationService.MAX_VISION_IMAGE_BYTES) {
+            throw new BadRequestException("提问截图须在 2 MB 以内");
+        }
+        return annotationService.ask(userId, req, image.getBytes());
     }
 
     /**

@@ -104,7 +104,7 @@ async function submit() {
   try {
     const authenticate = isRegister.value ? register : login
     const session = await authenticate(username.value, password.value)
-    setAuth(session.username)
+    setAuth(session.username, session.userId)
     // 原来写死 router.push('/')；改成回到"被打断前想去的地方"，没有就回首页
     router.push(safeRedirect(route.query.redirect))
   } catch (e) {

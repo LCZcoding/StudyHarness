@@ -4,6 +4,7 @@ import com.lcz.aiagentstudy.exception.BadRequestException;
 import com.lcz.aiagentstudy.exception.ForbiddenException;
 import com.lcz.aiagentstudy.model.AnnotationRow;
 import com.lcz.aiagentstudy.model.KnowledgeItemRow;
+import com.lcz.aiagentstudy.model.StudyDocument;
 import com.lcz.aiagentstudy.model.TargetType;
 import com.lcz.aiagentstudy.repository.AnnotationRepository;
 import com.lcz.aiagentstudy.repository.KnowledgeItemRepository;
@@ -17,6 +18,10 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.stereotype.Service;
 
+import javax.imageio.ImageIO;
+import javax.imageio.stream.MemoryCacheImageInputStream;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -30,6 +35,8 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class AnnotationService {
+    public static final int MAX_VISION_IMAGE_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_VISION_IMAGE_SIDE = 1500;
 
     private static final String EXPLAIN_SYSTEM = """
             你是嵌在笔记右侧的批注助手。用户选中了正文里的一句话并提了一个问题。
@@ -103,8 +110,16 @@ public class AnnotationService {
 
     /** #5 生成批注。7 步顺序：校验 → 解析 → 归属 → 父链/I1/I2 → I3 → 模型 → 落库。 */
     public AnnotationRow ask(UUID userId, AskRequest req) {
+        return ask(userId, req, null);
+    }
+
+    public AnnotationRow ask(UUID userId, AskRequest req, byte[] image) {
         validate(req);                                   // 1
-        assertTargetOwned(req.targetType(), req.targetId(), userId); // 2 + 3
+        StudyDocument document = assertTargetOwned(req.targetType(), req.targetId(), userId); // 2 + 3
+        if (image != null && (req.targetType() != TargetType.DOCUMENT || req.parentId() != null
+                || DocumentAnchor.parse(req.blockKey()).textOffset() != null)) {
+            throw new BadRequestException("只有文档图像提问可以附带截图");
+        }
 
         Long parentId = req.parentId();
         AnnotationRepository.AnnotationEntity parent = null;
@@ -139,7 +154,9 @@ public class AnnotationService {
             DocumentAnchor anchor = DocumentAnchor.parse(blockKey);
             if (anchor.textOffset() == null) {
                 quote = anchor.region() == null ? "整页图像" : "框选图像";
-                byte[] preview = documentService.visionImage(userId, id, anchor.page(), anchor.region());
+                byte[] preview = image == null
+                        ? documentService.visionImage(userId, id, anchor.page(), anchor.region())
+                        : validateVisionImage(document, anchor.page(), image);
                 answer = callModel(userId, "ANNOTATION_VISION", EXPLAIN_DOCUMENT_SYSTEM,
                         "请根据第 " + anchor.page() + " 页的" + quote + "回答。\n\n【问题】\n" + req.question(),
                         preview);
@@ -174,6 +191,33 @@ public class AnnotationService {
         return annotationRepository.insertReturning(userId, new AnnotationRepository.NewAnnotation(
                 req.targetType(), req.targetId(), parentId, blockKey,
                 quote, req.question(), answer)).toRow();
+    }
+
+    private byte[] validateVisionImage(StudyDocument document, int page, byte[] image) {
+        if (page > document.pageCount()) {
+            throw new BadRequestException("页码超出资料范围");
+        }
+        if (image.length == 0 || image.length > MAX_VISION_IMAGE_BYTES) {
+            throw new BadRequestException("提问截图须在 2 MB 以内");
+        }
+        try (var input = new MemoryCacheImageInputStream(new ByteArrayInputStream(image))) {
+            var readers = ImageIO.getImageReaders(input);
+            if (readers.hasNext()) {
+                var reader = readers.next();
+                try {
+                    reader.setInput(input);
+                    if ("JPEG".equalsIgnoreCase(reader.getFormatName())
+                            && reader.getWidth(0) <= MAX_VISION_IMAGE_SIDE && reader.getHeight(0) <= MAX_VISION_IMAGE_SIDE) {
+                        return image;
+                    }
+                } finally {
+                    reader.dispose();
+                }
+            }
+        } catch (IOException e) {
+            throw new BadRequestException("提问截图不是有效的 JPEG");
+        }
+        throw new BadRequestException("提问截图须为最长边 1500 像素以内的 JPEG");
     }
 
     /** #6 只改答案。归属校验在前，quote/question 永不可改。 */
@@ -219,7 +263,7 @@ public class AnnotationService {
     }
 
     /** 同时完成 targetId 解析（失败 400）与对应的归属校验（失败 403）。 */
-    private void assertTargetOwned(TargetType type, String targetId, UUID userId) {
+    private StudyDocument assertTargetOwned(TargetType type, String targetId, UUID userId) {
         if (type == TargetType.DOCUMENT) {
             UUID id;
             try {
@@ -230,8 +274,7 @@ public class AnnotationService {
             if (!id.toString().equals(targetId)) {
                 throw new BadRequestException("targetId 不合法");
             }
-            documentService.requireOwned(userId, id);
-            return;
+            return documentService.requireOwned(userId, id);
         }
         if (type == TargetType.SECTION) {
             UUID id;
@@ -243,7 +286,7 @@ public class AnnotationService {
             if (!knowledgeItemRepository.belongsTo(id, userId)) {
                 throw new ForbiddenException("无权访问该正文");
             }
-            return;
+            return null;
         }
         long id;
         try {
@@ -254,6 +297,7 @@ public class AnnotationService {
         if (!messageRepository.noteBelongsToUser(id, userId)) {   // T004：plan 4.4 的跨两层 JOIN
             throw new ForbiddenException("无权访问该正文");
         }
+        return null;
     }
 
     /** 从 parent 一路向上到根，返回 [parent, grandparent, ..., root]。 */
