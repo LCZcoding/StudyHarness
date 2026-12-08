@@ -14,7 +14,7 @@
           {{ importing ? '导入中…' : '导入 PDF / PPT' }}
         </button>
         <button type="button" class="btn ghost" :disabled="uploading || !canAddMaterial" @click="pickFile">
-          {{ uploading ? '处理中…' : '上传文件' }}
+          {{ uploading ? '处理中…' : '上传md或txt' }}
         </button>
         <button type="button" class="btn primary" :disabled="!canAddMaterial" @click="openPaste">粘贴文本</button>
       </template>
@@ -25,6 +25,7 @@
         <div v-if="error" class="banner">{{ error }}</div>
         <div v-if="documentError" class="banner" role="alert">{{ documentError }}</div>
         <div v-if="folderError" class="banner" role="alert">{{ folderError }}</div>
+        <p v-if="documentStatus" class="document-status" role="status">{{ documentStatus }}</p>
 
         <nav v-if="hasFolderQuery" class="folder-path" aria-label="资料位置">
           <RouterLink :to="{ name: 'materials' }">资料库</RouterLink>
@@ -67,6 +68,8 @@
               <div class="section-actions">
                 <button type="button" class="btn ghost sm" :aria-label="`移动 ${doc.filename}`" :disabled="folderLoading"
                   @click="openMove(doc, 'study')">移动</button>
+                <button type="button" class="btn ghost sm delete-action" :aria-label="`删除 ${doc.filename}`"
+                  @click="openDelete(doc)">删除</button>
                 <RouterLink
                   class="btn primary sm"
                   :to="{ name: 'study-document', params: { documentId: doc.id }, query: folderQuery(doc.folderId) }"
@@ -165,6 +168,23 @@
       </form>
     </dialog>
 
+    <dialog ref="deleteDialog" class="dialog organizer" aria-labelledby="delete-title"
+      aria-describedby="delete-description" @cancel.prevent="closeDelete">
+      <form v-if="documentToDelete" @submit.prevent="confirmDelete">
+        <h3 id="delete-title">永久删除文件</h3>
+        <p id="delete-description" class="delete-description">
+          将永久删除「{{ documentToDelete.filename }}」及其中的批注和追问。删除后无法恢复。
+        </p>
+        <p v-if="deleteError" class="dialog-error" role="alert">{{ deleteError }}</p>
+        <div class="dialog-foot">
+          <button type="button" class="btn" autofocus :disabled="deleteBusy" @click="closeDelete">取消</button>
+          <button type="submit" class="btn destructive" :disabled="deleteBusy">
+            {{ deleteBusy ? '删除中…' : '永久删除' }}
+          </button>
+        </div>
+      </form>
+    </dialog>
+
     <!-- 粘贴文本弹层 -->
     <div v-if="pasteOpen" class="mask" @click.self="pasteOpen = false">
       <div class="dialog">
@@ -245,10 +265,15 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/PageHeader.vue'
 import { listDocuments, createItem, uploadItem, moveKnowledgeDocument } from '../api/knowledge.js'
-import { listStudyDocuments, importStudyDocument, moveStudyDocument } from '../api/studyDocuments.js'
+import {
+  deleteStudyDocument, importStudyDocument, listStudyDocuments, moveStudyDocument, studyDocumentUrl, studyPdfUrl
+} from '../api/studyDocuments.js'
 import { listMaterialFolders, createMaterialFolder, renameMaterialFolder } from '../api/materialFolders.js'
 import { guide as requestPracticeGuide } from '../api/practice.js'
 import { redirectOn401, messageOf } from '../utils/apiError.js'
+import { currentUserId } from '../stores/auth.js'
+import { saveUploadedPdf } from '../utils/pdfFileCache.js'
+import { announceStudyDocumentDeletion, forgetStudyDocument } from '../utils/documentCache.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -266,9 +291,10 @@ const saving = ref(false)
 const uploading = ref(false)
 const fileInput = ref(null)
 const studyDocuments = ref([])
-const maxStudyDocumentMB = 20
+const maxStudyDocumentMB = 50
 const documentInput = ref(null)
 const documentError = ref('')
+const documentStatus = ref('')
 const documentLoading = ref(true)
 const importing = ref(false)
 
@@ -375,6 +401,48 @@ async function loadStudyDocuments() {
   }
 }
 
+const deleteDialog = ref(null)
+const documentToDelete = ref(null)
+const deleteBusy = ref(false)
+const deleteError = ref('')
+
+async function openDelete(document) {
+  documentToDelete.value = document
+  deleteError.value = ''
+  documentStatus.value = ''
+  await nextTick()
+  deleteDialog.value?.showModal()
+}
+
+function closeDelete() {
+  if (deleteBusy.value) return
+  deleteDialog.value?.close()
+  documentToDelete.value = null
+}
+
+async function confirmDelete() {
+  const document = documentToDelete.value
+  if (!document || deleteBusy.value) return
+  const userId = currentUserId.value
+  deleteBusy.value = true
+  deleteError.value = ''
+  try {
+    await deleteStudyDocument(document.id)
+  } catch (e) {
+    if (!redirectOn401(e, router, route)) {
+      deleteError.value = messageOf(e, '删除失败，请刷新资料库后重试')
+    }
+    return
+  } finally {
+    deleteBusy.value = false
+  }
+  studyDocuments.value = studyDocuments.value.filter(item => item.id !== document.id)
+  documentStatus.value = `已删除「${document.filename}」`
+  closeDelete()
+  announceStudyDocumentDeletion(userId, document.id)
+  void forgetStudyDocument(userId, studyDocumentUrl(document.id))
+}
+
 async function onDocumentPicked(event) {
   const file = event.target.files?.[0]
   event.target.value = ''
@@ -386,7 +454,11 @@ async function onDocumentPicked(event) {
   }
   importing.value = true
   try {
+    const userId = currentUserId.value
     const doc = await importStudyDocument(file, activeFolder.value?.id)
+    if (doc.format === 'PDF' && userId) {
+      await saveUploadedPdf(studyPdfUrl(doc.id), userId, file, () => currentUserId.value === userId)
+    }
     studyDocuments.value.unshift(doc)
     await router.push({ name: 'study-document', params: { documentId: doc.id }, query: folderQuery(doc.folderId) })
   } catch (e) {
@@ -502,10 +574,32 @@ async function onFilePicked(event) {
   event.target.value = ''
   if (!file || !canAddMaterial.value) return
   error.value = ''
+  if (file.size > 5 * 1024 * 1024) {
+    error.value = '章节资料文件请控制在 5 MB 以内'
+    return
+  }
   uploading.value = true
   startElapsed()
   try {
-    await uploadItem(file, undefined, activeFolder.value?.id)
+    const folderId = activeFolder.value?.id
+    let text
+    try {
+      if (/\.(md|txt)$/i.test(file.name)) text = await file.text()
+      if (/\.pdf$/i.test(file.name)) {
+        const { extractPdfText } = await import('../utils/pdfPreview.js')
+        text = await extractPdfText(file)
+      }
+    } catch {
+      // The existing importer also provides the server's diagnostics for unreadable files.
+    }
+    if (text?.trim() && text.length >= 100 && text.length <= 200_000) {
+      const dot = file.name.lastIndexOf('.')
+      const stem = dot > 0 ? file.name.slice(0, dot) : file.name
+      const title = stem.trim() ? stem.slice(0, 100) : '未命名资料'
+      await createItem(title, text, folderId, file.name)
+    } else {
+      await uploadItem(file, undefined, folderId)
+    }
     await load()
   } catch (e) {
     if (redirectOn401(e, router, route)) return
@@ -665,6 +759,17 @@ onBeforeUnmount(stopElapsed)
   background: #f0f0f2;
   color: var(--ink);
 }
+.btn.ghost.delete-action {
+  color: #9d2f21;
+}
+.btn.destructive {
+  border-color: #9d2f21;
+  background: #9d2f21;
+  color: #fff;
+}
+.btn.destructive:hover {
+  background: #82251a;
+}
 .btn.sm {
   padding: 8px 15px;
   font-size: 12.5px;
@@ -682,6 +787,12 @@ onBeforeUnmount(stopElapsed)
   background: #fff7ed;
   color: #b4341a;
   font-size: 13px;
+}
+.document-status {
+  margin: 0 0 20px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .folders,
@@ -946,6 +1057,12 @@ onBeforeUnmount(stopElapsed)
   background: rgba(0, 0, 0, 0.35);
   backdrop-filter: blur(2px);
 }
+.delete-description {
+  margin: 0 0 20px;
+  line-height: 1.65;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
 .field {
   display: flex;
   flex-direction: column;
@@ -1115,6 +1232,9 @@ onBeforeUnmount(stopElapsed)
   }
   .imported-row {
     grid-template-columns: 48px minmax(0, 1fr);
+  }
+  .imported-row .section-actions {
+    flex-wrap: wrap;
   }
 }
 @media (prefers-reduced-motion: reduce) {

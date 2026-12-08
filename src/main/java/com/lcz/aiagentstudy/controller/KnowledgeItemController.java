@@ -12,6 +12,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -24,6 +25,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/knowledge-items")
 @RequiredArgsConstructor
+@Slf4j
 public class KnowledgeItemController {
     private static final int PREVIEW_CHARS = 200;
     private static final long MAX_UPLOAD_BYTES = 5L * 1024 * 1024;
@@ -38,7 +40,8 @@ public class KnowledgeItemController {
             @Size(max = 100, message = "文档名过长") String title,
             @NotBlank(message = "content 不能为空")
             @Size(max = 200000, message = "正文最多 20 万字") String content,
-            UUID folderId) {
+            UUID folderId,
+            @Size(max = 255, message = "文件名过长") String sourceFilename) {
     }
 
     public record SectionView(UUID knowledgeItemId, int sectionNo, String title, int chars, String summary) {
@@ -65,7 +68,7 @@ public class KnowledgeItemController {
         UUID userId = currentUserResolver.requireUserId(request);
         folders.requireDestination(userId, req.folderId());
         KnowledgeService.CreatedDocument created =
-                knowledgeService.createDocument(userId, req.title(), null, req.content(), req.folderId());
+                knowledgeService.createDocument(userId, req.title(), req.sourceFilename(), req.content(), req.folderId());
         return ResponseEntity.created(URI.create("/knowledge-items/" + created.sections().get(0).id()))
                 .body(toResponse(created));
     }
@@ -98,8 +101,10 @@ public class KnowledgeItemController {
     // 列出当前用户的全部资料，供资料页渲染
     @GetMapping
     public List<DocumentView> list(HttpServletRequest request) {
+        long startedAt = System.nanoTime();
         UUID userId = currentUserResolver.requireUserId(request);
-        return knowledgeService.listDocuments(userId).stream()
+        log.info("GET /knowledge-items 收到: userId={}", userId);
+        List<DocumentView> documents = knowledgeService.listDocuments(userId).stream()
                 .map(doc -> new DocumentView(doc.documentId(), doc.docTitle(), doc.folderId(),
                         doc.sectionCount(), doc.passedCount(),
                         doc.sections().stream()
@@ -107,6 +112,10 @@ public class KnowledgeItemController {
                                         s.chars(), s.summary(), s.status()))
                                 .toList()))
                 .toList();
+        int sections = documents.stream().mapToInt(document -> document.sections().size()).sum();
+        log.info("GET /knowledge-items 完成: userId={}, documents={}, sections={}, elapsed={}ms",
+                userId, documents.size(), sections, (System.nanoTime() - startedAt) / 1_000_000);
+        return documents;
     }
 
     @PatchMapping("/documents/{documentId}/folder")

@@ -3,7 +3,7 @@
     <header class="reader-head">
       <div class="document-heading">
         <RouterLink class="back" :to="{ name: 'materials', query: { folder: route.query.folder } }">← 资料库</RouterLink>
-        <h1>{{ detail?.filename || '文档阅读' }}</h1>
+        <h1 :title="detail?.filename">{{ detail?.filename || '文档阅读' }}</h1>
       </div>
       <nav v-if="detail" class="pagination" aria-label="文档页码">
         <button type="button" class="control" aria-label="上一页" :disabled="page === 1 || asking" @click="go(page - 1)">‹</button>
@@ -23,9 +23,9 @@
         <div class="preview-tools">
           <span>{{ detail.format }} · 第 {{ page }} {{ unit }}</span>
           <div class="controls">
-            <button type="button" class="control" :disabled="!previewUrl || asking" @click="pickWholePage">整页问 AI</button>
+            <button type="button" class="control" :disabled="!hasPreview || asking" @click="pickWholePage">整页问 AI</button>
             <button
-              type="button" class="control outline" :disabled="!previewUrl || asking" :aria-pressed="selecting"
+              type="button" class="control outline" :disabled="!hasPreview || asking" :aria-pressed="selecting"
               @click="toggleRegion"
             >{{ selecting ? '取消框选' : '框选问 AI' }}</button>
           </div>
@@ -33,7 +33,8 @@
         <p v-if="selecting" class="selection-hint" role="status">在图像上拖动，框住要让 AI 阅读的区域。</p>
         <div ref="previewBox" class="desk">
           <StudyPagePreview
-            v-if="previewUrl" :key="previewUrl" :src="previewUrl" :label="'第 ' + page + ' ' + unit + '预览'"
+            v-if="hasPreview" ref="pagePreview" :key="detail.id + ':' + page" :src="previewUrl"
+            :canvas="pageCanvas" :label="'第 ' + page + ' ' + unit + '预览'"
             :selecting="selecting" :region="shownRegion" @region="pickRegion"
             :text-boxes="pageText ? textBoxes : []" :page-text="pageText" :text-range="shownTextRange"
             :text-selection-disabled="asking" @text-selection="setPreviewSelection"
@@ -66,7 +67,14 @@
             </div>
           </StudyPagePreview>
           <p v-else-if="previewError" class="notice" role="alert">{{ previewError }}</p>
-          <p v-else class="notice" role="status">正在生成页面预览…</p>
+          <div v-else-if="pdfDownload" class="notice pdf-download">
+            <span>{{ pdfDownloadLabel }}</span>
+            <progress aria-label="PDF 下载进度" :value="pdfDownload.total ? pdfDownload.loaded : undefined"
+              :max="pdfDownload.total || 1"></progress>
+          </div>
+          <p v-else-if="previewLoading" class="notice" role="status">
+            {{ detail.format === 'PDF' ? '正在绘制页面…' : '正在加载页面预览…' }}
+          </p>
         </div>
       </section>
 
@@ -150,17 +158,23 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AnnotationCard from '../components/AnnotationCard.vue'
 import DocumentAnnotationAnswer from '../components/DocumentAnnotationAnswer.vue'
 import StudyPagePreview from '../components/StudyPagePreview.vue'
-import { getStudyDocument, getStudyPagePreview, getStudyPageText, getStudyPageTextLayer } from '../api/studyDocuments.js'
+import {
+  getStudyDocument, getStudyPageText, studyDocumentUrl, studyPdfUrl, studySlidePageUrl
+} from '../api/studyDocuments.js'
 import { ask, get as getAnnotations } from '../api/annotations.js'
+import { currentUserId } from '../stores/auth.js'
 import { messageOf, redirectOn401 } from '../utils/apiError.js'
 import { computeAskPosition } from '../utils/annotationAskPosition.js'
 import { provideExpandedIds } from '../utils/annotationExpand.js'
 import { buildAnnotationTree, depthOf } from '../utils/annotationResolve.js'
+import { loadSlidePage, PREFETCH_BUSY } from '../utils/slidePageCache.js'
+import { loadPdfFile } from '../utils/pdfFileCache.js'
+import { forgetStudyDocument, onStudyDocumentDeleted } from '../utils/documentCache.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -174,7 +188,18 @@ const page = computed(() => {
 })
 
 const previewUrl = ref('')
+const pageCanvas = shallowRef(null)
+const pagePreview = ref(null)
+const hasPreview = computed(() => Boolean(previewUrl.value || pageCanvas.value))
 const previewError = ref('')
+const previewLoading = ref(false)
+const pdfDownload = ref(null)
+const mebibytes = (bytes) => (bytes / (1024 * 1024)).toFixed(1)
+const pdfDownloadLabel = computed(() => {
+  const { loaded, total } = pdfDownload.value
+  if (total) return `正在下载完整 PDF（${mebibytes(loaded)} / ${mebibytes(total)} MB）`
+  return loaded ? `正在下载完整 PDF（已下载 ${mebibytes(loaded)} MB）` : '正在下载完整 PDF…'
+})
 const pageText = ref('')
 const textBoxes = ref([])
 const textLoading = ref(false)
@@ -200,31 +225,132 @@ const expanded = provideExpandedIds()
 const annotationError = ref('')
 const annotationsLoading = ref(false)
 let annotationRequest = 0
+let pdfReader = null
+let pageLoadSignal = null
+let canonicalPdfText = false
+let canonicalTextRequest = null
+let prefetchWindow = null
+let prefetchTask = Promise.resolve()
 const previews = new Map()
-const PAGE_CACHE_SIZE = 8
+const PAGE_CACHE_SIZE = 20
+const PAGE_CACHE_BYTES = 32 * 1024 * 1024
+const PREFETCH_BATCH_SIZE = 10
+const PREFETCH_AHEAD_BYTES = 16 * 1024 * 1024
+const PREFETCH_LEAD = 2
+const PREFETCH_DELAY_MS = 180
+const PREFETCH_RETRY_DELAYS_MS = [250, 750]
+const PREVIEW_NOTICE_DELAY_MS = 120
 const MAX_TEXT_QUOTE = 300
 
-function loadPreview(documentId, number) {
-  const hit = previews.get(number)
-  if (hit) {
+function touchPreview(number) {
+  const entry = previews.get(number)
+  if (entry) {
     previews.delete(number)
-    previews.set(number, hit)
-    return hit.promise
+    previews.set(number, entry)
+  }
+  return entry
+}
+
+function trimPreviewCache() {
+  let bytes = 0
+  for (const entry of previews.values()) bytes += entry.page?.size || 0
+  for (const [number, entry] of previews) {
+    if (previews.size <= PAGE_CACHE_SIZE && bytes <= PAGE_CACHE_BYTES) break
+    if (number === page.value) continue
+    previews.delete(number)
+    entry.controller.abort()
+    bytes -= entry.page?.size || 0
+  }
+}
+
+function loadPreview(documentId, number, prefetch = false) {
+  const hit = touchPreview(number)
+  if (hit) {
+    if (prefetch) return hit.promise
+    // If a pending prefetch yielded to a busy server, retry as a user request.
+    return hit.promise.then(page => {
+      if (page && page !== PREFETCH_BUSY) return page
+      return hit.controller.signal.aborted ? null : loadPreview(documentId, number)
+    })
   }
 
   const controller = new AbortController()
-  const entry = { controller, promise: null }
-  entry.promise = getStudyPagePreview(documentId, number, controller.signal).catch(error => {
-    if (previews.get(number) === entry) previews.delete(number)
-    throw error
-  })
+  const entry = { controller, page: null, promise: null }
+  entry.promise = loadSlidePage(studySlidePageUrl(documentId, number), currentUserId.value, controller.signal, prefetch)
+    .then(page => {
+      if (page && page !== PREFETCH_BUSY && page.size <= PAGE_CACHE_BYTES && previews.get(number) === entry) {
+        entry.page = page
+        trimPreviewCache()
+      } else if (previews.get(number) === entry) {
+        previews.delete(number)
+      }
+      return page
+    }).catch(error => {
+      if (previews.get(number) === entry) previews.delete(number)
+      if (prefetch) return null
+      throw error
+    })
   previews.set(number, entry)
-  if (previews.size > PAGE_CACHE_SIZE) {
-    const [page, oldest] = previews.entries().next().value
-    previews.delete(page)
-    oldest.controller.abort()
-  }
+  trimPreviewCache()
   return entry.promise
+}
+
+function pausePrefetch(ms, signal) {
+  if (signal.aborted) return Promise.resolve()
+  return new Promise(resolve => {
+    const resume = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', resume)
+      resolve()
+    }
+    const timer = setTimeout(resume, ms)
+    signal.addEventListener('abort', resume, { once: true })
+  })
+}
+
+function prefetchSlides(documentId, number, pageCount, signal) {
+  if (!prefetchWindow || number < prefetchWindow.first || number > prefetchWindow.last) {
+    prefetchWindow = { first: number, last: Math.min(pageCount, number + PREFETCH_BATCH_SIZE - 1) }
+  } else if (number >= prefetchWindow.last - PREFETCH_LEAD) {
+    prefetchWindow.last = Math.min(pageCount, prefetchWindow.last + PREFETCH_BATCH_SIZE)
+  }
+
+  const lastPage = prefetchWindow.last
+  prefetchTask = prefetchTask.catch(() => {}).then(async () => {
+    let warmedPage = false
+    let aheadBytes = 0
+    for (let next = number + 1; next <= lastPage && aheadBytes < PREFETCH_AHEAD_BYTES; next++) {
+      if (signal.aborted || document.hidden) return
+      if (previews.has(next)) {
+        aheadBytes += previews.get(next).page?.size || 0
+        continue
+      }
+      if (warmedPage) await pausePrefetch(PREFETCH_DELAY_MS, signal)
+      if (signal.aborted || document.hidden) return
+      let slide = await loadPreview(documentId, next, true)
+      for (const delay of PREFETCH_RETRY_DELAYS_MS) {
+        if (slide !== PREFETCH_BUSY) break
+        await pausePrefetch(delay, signal)
+        if (signal.aborted || document.hidden) return
+        slide = await loadPreview(documentId, next, true)
+      }
+      if (!slide || slide === PREFETCH_BUSY) return
+      aheadBytes += slide.size
+      warmedPage = true
+    }
+  })
+}
+
+async function openPreview(document, userId, signal) {
+  const file = loadPdfFile(studyPdfUrl(document.id), userId, signal, (loaded, total) => {
+    pdfDownload.value = { loaded, total }
+  }).finally(() => {
+    if (!signal.aborted) pdfDownload.value = null
+  })
+  const [preview, data] = await Promise.all([import('../utils/pdfPreview.js'), file.then(blob => blob.arrayBuffer())])
+  const pdf = await preview.openPdf(data, signal)
+  signal.throwIfAborted()
+  return preview.createPdfPageReader(pdf, signal)
 }
 
 const pageOf = (note) => Number(/^p-(\d+)(?:-|$)/.exec(note.blockKey)?.[1])
@@ -273,14 +399,29 @@ const shownRegion = computed(() => {
   return { x, y, width, height }
 })
 
-watch(id, async (documentId, _, onCleanup) => {
-  let current = true
-  onCleanup(() => {
-    current = false
+watch([id, currentUserId], async ([documentId, userId], _, onCleanup) => {
+  const controller = new AbortController()
+  const { signal } = controller
+  const stopPreview = () => {
+    controller.abort()
     for (const entry of previews.values()) entry.controller.abort()
     previews.clear()
+  }
+  const unsubscribe = onStudyDocumentDeleted((deletion) => {
+    if (!userId || deletion?.userId !== userId || deletion.documentId !== documentId) return
+    stopPreview()
+    detail.value = null
+    void forgetStudyDocument(userId, studyDocumentUrl(documentId))
+    void router.replace({ name: 'materials', query: { folder: route.query.folder } })
+  })
+  onCleanup(() => {
+    unsubscribe()
+    stopPreview()
   })
   detail.value = null
+  pdfReader = null
+  pdfDownload.value = null
+  prefetchWindow = null
   detailError.value = ''
   annotations.value = []
   expanded.clear()
@@ -288,9 +429,13 @@ watch(id, async (documentId, _, onCleanup) => {
   loadAnnotations()
   try {
     const document = await getStudyDocument(documentId)
-    if (current) detail.value = document
+    if (!signal.aborted) {
+      if (document.format === 'PDF') pdfReader = openPreview(document, userId, signal)
+      detail.value = document
+    }
   } catch (e) {
-    if (current && !redirectOn401(e, router, route)) {
+    if (!signal.aborted && !redirectOn401(e, router, route)) {
+      if (e.response?.status === 403) void forgetStudyDocument(userId, studyDocumentUrl(documentId))
       detailError.value = messageOf(e, '文档加载失败')
     }
   }
@@ -299,12 +444,19 @@ watch(id, async (documentId, _, onCleanup) => {
 watch([() => detail.value?.id, page], ([documentId, number], _, onCleanup) => {
   const controller = new AbortController()
   const { signal } = controller
+  pageLoadSignal = signal
+  canonicalPdfText = false
+  canonicalTextRequest = null
+  let noticeTimer
   onCleanup(() => {
     controller.abort()
+    clearTimeout(noticeTimer)
     if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
   })
   previewUrl.value = ''
+  pageCanvas.value = null
   previewError.value = ''
+  previewLoading.value = false
   pageText.value = ''
   textBoxes.value = []
   textError.value = ''
@@ -312,34 +464,97 @@ watch([() => detail.value?.id, page], ([documentId, number], _, onCleanup) => {
   question.value = ''
   clearChoice()
   if (!documentId) return
-  loadPreview(documentId, number).then(blob => {
+  const startPreviewNotice = () => {
+    noticeTimer = setTimeout(() => { previewLoading.value = true }, PREVIEW_NOTICE_DELAY_MS)
+  }
+  const finishPreview = () => {
     if (signal.aborted) return
-    previewUrl.value = URL.createObjectURL(blob)
-    if (number < detail.value?.pageCount) {
-      loadPreview(documentId, number + 1).catch(() => {})
+    clearTimeout(noticeTimer)
+    previewLoading.value = false
+  }
+  const showPreviewError = error => {
+    if (!signal.aborted && !redirectOn401(error, router, route)) {
+      previewError.value = error?.status === 503 ? '文档处理繁忙，请稍后重新打开这一页。' : '这一页无法预览。可尝试重新加载文档。'
     }
-  }).catch(e => {
-    if (!signal.aborted && !redirectOn401(e, router, route)) {
-      previewError.value = '这一页无法预览。可尝试重新加载文档。'
+  }
+  if (detail.value.format !== 'PDF') {
+    const showSlide = slide => {
+      if (!slide || signal.aborted) return
+      const { image, text, boxes } = slide
+      previewUrl.value = URL.createObjectURL(image)
+      pageText.value = text || ''
+      textBoxes.value = boxes
+      if (text == null) textError.value = '这一页的文字加载失败。'
+      prefetchSlides(documentId, number, detail.value.pageCount, signal)
     }
-  })
-  getStudyPageText(documentId, number, signal).then(({ text }) => {
-    if (!signal.aborted) pageText.value = text
-  }).catch(e => {
-    if (!signal.aborted && !redirectOn401(e, router, route)) {
-      textError.value = messageOf(e, '这一页的文字加载失败')
+    const cached = touchPreview(number)?.page
+    if (cached) {
+      showSlide(cached)
+      textLoading.value = false
+      return
     }
-  }).finally(() => {
+    startPreviewNotice()
+    loadPreview(documentId, number).then(showSlide).catch(showPreviewError).finally(() => {
+      finishPreview()
+      if (!signal.aborted) textLoading.value = false
+    })
+    return
+  }
+
+  startPreviewNotice()
+  pdfReader.then(async reader => {
+    if (signal.aborted) return
+    const canvas = await reader.show(number)
+    if (signal.aborted) return
+    pageCanvas.value = canvas
+    finishPreview()
+    void reader.warmNext(number)
+    try {
+      const text = await reader.text(number)
+      if (!signal.aborted && !canonicalPdfText) pageText.value = text
+    } catch {
+      if (!signal.aborted && !canonicalPdfText) textError.value = '这一页的文字加载失败'
+    }
+  }).catch(showPreviewError).finally(() => {
+    finishPreview()
     if (!signal.aborted) textLoading.value = false
   })
-  if (detail.value.format !== 'PDF') {
-    getStudyPageTextLayer(documentId, number, signal).then(({ boxes }) => {
-      if (!signal.aborted) textBoxes.value = boxes
-    }).catch(e => {
-      if (!signal.aborted) redirectOn401(e, router, route)
-    })
-  }
 }, { immediate: true })
+
+function loadCanonicalPdfText() {
+  if (canonicalPdfText) return Promise.resolve(pageText.value)
+  const signal = pageLoadSignal
+  canonicalTextRequest ??= getStudyPageText(id.value, page.value, signal).then(({ text }) => {
+    signal.throwIfAborted()
+    pageText.value = text
+    canonicalPdfText = true
+    textError.value = ''
+    return text
+  }).catch(error => {
+    if (!signal.aborted) canonicalTextRequest = null
+    throw error
+  })
+  return canonicalTextRequest
+}
+
+function mapPdfQuote(selection, displayed, canonical) {
+  if (displayed === canonical) return selection
+  // PDF.js and PDFBox may disagree on line breaks. Only map an unambiguous occurrence.
+  const quote = selection.quote.replace(/\s/g, '')
+  if (!quote) return null
+  let text = ''
+  const offsets = []
+  for (let i = 0; i < canonical.length; i++) {
+    if (/\s/.test(canonical[i])) continue
+    text += canonical[i]
+    offsets.push(i)
+  }
+  const position = text.indexOf(quote)
+  if (position < 0 || text.indexOf(quote, position + 1) >= 0) return null
+  const offset = offsets[position]
+  const end = offsets[position + quote.length - 1] + 1
+  return { offset, quote: canonical.slice(offset, end) }
+}
 
 async function loadAnnotations() {
   const documentId = id.value
@@ -452,8 +667,28 @@ function choose(selection, besidePreview = false) {
   nextTick(() => (besidePreview ? inlineQuestionBox : questionBox).value?.focus())
 }
 
-function pickText(selection = draftSelection.value, besidePreview = false) {
+async function pickText(selection = draftSelection.value, besidePreview = false) {
   if (!selection) return
+  if (detail.value?.format === 'PDF' && !canonicalPdfText) {
+    const displayed = pageText.value
+    const signal = pageLoadSignal
+    try {
+      const canonical = await loadCanonicalPdfText()
+      if (signal.aborted || draftSelection.value !== selection) return
+      selection = mapPdfQuote(selection, displayed, canonical)
+    } catch (e) {
+      if (!signal.aborted && !redirectOn401(e, router, route)) {
+        askError.value = messageOf(e, '无法确认引用位置，请稍后重试')
+      }
+      return
+    }
+    if (!selection) {
+      draftSelection.value = null
+      window.getSelection()?.removeAllRanges()
+      askError.value = '已加载原始文字，请在右侧重新选择引用。'
+      return
+    }
+  }
   const { quote, offset } = selection
   if (quote.length > MAX_TEXT_QUOTE) {
     askError.value = `一次最多引用 ${MAX_TEXT_QUOTE} 字，请缩小选中文字的范围。`
@@ -512,10 +747,22 @@ function clearChoice() {
   askError.value = ''
 }
 
-function locate(note) {
+async function locate(note) {
   closePreviewQuestion()
   if (choice.value?.parentId) cancelFollowUp()
   selecting.value = false
+  if (detail.value?.format === 'PDF' && Number.isInteger(textOffsetOf(note)) && !canonicalPdfText) {
+    const signal = pageLoadSignal
+    try {
+      await loadCanonicalPdfText()
+      if (signal.aborted) return
+    } catch (e) {
+      if (!signal.aborted && !redirectOn401(e, router, route)) {
+        annotationError.value = messageOf(e, '暂时无法定位文字批注，请稍后重试')
+      }
+      return
+    }
+  }
   activeAnnotation.value = note
   nextTick(() => {
     const anchor = Number.isInteger(textOffsetOf(note))
@@ -530,12 +777,15 @@ async function submit() {
   const documentId = id.value
   const number = page.value
   const showAnswer = inlineQuestion.value
-  const { key, quote, parentId } = choice.value
+  const { key, quote, parentId, region } = choice.value
+  const prompt = question.value.trim()
   asking.value = true
   askError.value = ''
   try {
+    const image = !parentId && /^p-\d+-v(?:-|$)/.test(key) ? await pagePreview.value?.capture(region) : undefined
+    if (id.value !== documentId || page.value !== number) return
     const note = await ask({ targetType: 'DOCUMENT', targetId: documentId, blockKey: key, quote,
-      question: question.value.trim(), parentId })
+      question: prompt, parentId }, image)
     if (id.value !== documentId) return
     if (page.value === number) {
       const original = activeAnnotation.value
@@ -576,22 +826,25 @@ async function submit() {
 .reader-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: end;
+  align-items: center;
   justify-content: space-between;
-  gap: 14px 24px;
-  padding: 18px clamp(16px, 3vw, 38px);
+  gap: 8px 16px;
+  padding: 7px clamp(12px, 1.5vw, 24px);
   background: var(--panel);
   border-bottom: 1px solid var(--edge);
 }
-.document-heading { min-width: 0; }
-.back { font-size: 13px; color: var(--accent); }
+.document-heading { min-width: 0; flex: 1; display: flex; align-items: center; gap: 12px; }
+.back { flex: none; font-size: 13px; color: var(--accent); }
 .back:hover { text-decoration: underline; }
 h1 {
-  margin: 5px 0 0;
-  font: 600 clamp(20px, 2vw, 28px)/1.25 Georgia, 'Noto Serif SC', 'Songti SC', serif;
-  overflow-wrap: anywhere;
+  margin: 0;
+  font: 600 clamp(16px, 1.5vw, 22px)/1.25 Georgia, 'Noto Serif SC', 'Songti SC', serif;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .pagination, .controls { display: flex; align-items: center; gap: 6px; }
+.pagination, .pagination select { min-width: 0; }
 .pagination select, .control {
   min-height: 36px;
   padding: 6px 11px;
@@ -607,23 +860,33 @@ h1 {
 .reader-body {
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(290px, 350px);
+  grid-template-columns: minmax(0, 1fr) clamp(360px, 30%, 620px);
   flex: 1;
 }
 .preview, .margin { min-width: 0; overflow: auto; }
+.preview {
+  --preview-gutter: clamp(8px, 1vw, 16px);
+  display: flex;
+  flex-direction: column;
+}
 .preview-tools {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  margin: 0 auto;
-  padding: 14px clamp(14px, 3vw, 32px);
+  padding: 6px var(--preview-gutter);
   color: var(--muted);
   font-size: 13px;
 }
 .outline { color: var(--accent); border-color: #cbb68f; }
-.desk { padding: 6px clamp(14px, 3vw, 32px) 26px; }
+.desk {
+  --preview-max-height: 100cqh;
+  flex: 1;
+  min-height: 0;
+  container-type: size;
+  padding: 4px var(--preview-gutter) 8px;
+}
 .slide-ask {
   --ask-width: 5rem;
   position: absolute;
@@ -650,8 +913,11 @@ h1 {
   box-shadow: 0 3px 14px #29271f38;
 }
 .slide-ask-limit { width: max-content; max-width: 13rem; margin: 0; color: var(--accent); font-size: 12px; }
-.selection-hint, .notice { margin: 0; padding: 4px 16px 12px; color: var(--muted); font-size: 13px; }
+.selection-hint, .notice { margin: 0; color: var(--muted); font-size: 13px; }
+.selection-hint { padding: 4px var(--preview-gutter) 10px; }
 .notice { padding: 22px 16px; text-align: center; }
+.pdf-download { display: grid; justify-items: center; gap: 8px; }
+.pdf-download progress { width: min(240px, 100%); }
 .margin { background: var(--panel); border-left: 1px solid var(--edge); }
 .margin > * { padding: 18px; border-bottom: 1px solid var(--edge); }
 .section-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
@@ -702,9 +968,18 @@ h1 {
 .count { color: var(--muted); font-size: 12px; }
 .saved-card { margin-top: 11px; }
 .locate { display: block; margin: 0 0 4px auto; }
-@media (max-width: 820px) {
+@media (max-width: 900px) {
   .reader-body { display: block; overflow: auto; }
   .preview, .margin { overflow: visible; }
+  .desk {
+    --preview-max-height: 62dvh;
+    flex: none;
+    container-type: normal;
+  }
   .margin { border-left: 0; border-top: 1px solid var(--edge); }
+}
+@media (max-width: 540px) {
+  .document-heading { flex-basis: 100%; }
+  .pagination { margin-left: auto; }
 }
 </style>

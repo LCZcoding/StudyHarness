@@ -1,6 +1,8 @@
 package com.lcz.aiagentstudy.repository;
 
+import com.lcz.aiagentstudy.exception.ForbiddenException;
 import com.lcz.aiagentstudy.model.AnnotationRow;
+import com.lcz.aiagentstudy.model.StudyDocument;
 import com.lcz.aiagentstudy.model.TargetType;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,6 +14,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * T003 集成测试：打真实库（t_annotation 已在 T001 建好），类上 @Transactional 跑完自动回滚。
@@ -25,6 +28,8 @@ class AnnotationRepositoryTest {
 
     @Autowired
     private AnnotationRepository repo;
+    @Autowired
+    private StudyDocumentRepository documents;
     @Autowired
     private JdbcTemplate jdbc;
 
@@ -124,5 +129,30 @@ class AnnotationRepositoryTest {
         assertThat(repo.findById(parent)).isEmpty();
         assertThat(repo.findById(child)).isEmpty();
         assertThat(repo.countByTarget(user, TargetType.SECTION, TARGET_ID)).isZero();
+    }
+
+    @Test
+    void deletingAnOwnedFileRemovesItsAnnotationTreeAndRejectsLateAnswers() {
+        UUID owner = newUser();
+        UUID other = newUser();
+        var document = documents.insert(owner, "test-file.pdf", StudyDocument.Format.PDF, 1, new byte[]{1}, null);
+        String id = document.id().toString();
+        var root = new AnnotationRepository.NewAnnotation(
+                TargetType.DOCUMENT, id, null, "p-1", "quote", "question", "answer");
+        long parent = repo.insert(owner, root);
+        long child = repo.insert(owner, new AnnotationRepository.NewAnnotation(
+                TargetType.DOCUMENT, id, parent, "p-1", "quote", "follow-up", "answer"));
+        long unrelated = repo.insert(owner, new AnnotationRepository.NewAnnotation(
+                TargetType.SECTION, id, null, "p-1", "quote", "question", "answer"));
+
+        assertThat(documents.deleteOwned(other, document.id())).isFalse();
+        assertThat(documents.findOwned(owner, document.id())).isPresent();
+        assertThat(repo.findById(parent)).isPresent();
+        assertThat(documents.deleteOwned(owner, document.id())).isTrue();
+        assertThat(documents.findOwned(owner, document.id())).isEmpty();
+        assertThat(repo.findById(parent)).isEmpty();
+        assertThat(repo.findById(child)).isEmpty();
+        assertThat(repo.findById(unrelated)).isPresent();
+        assertThatThrownBy(() -> repo.insert(owner, root)).isInstanceOf(ForbiddenException.class);
     }
 }

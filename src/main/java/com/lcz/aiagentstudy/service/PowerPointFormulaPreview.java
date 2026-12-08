@@ -18,9 +18,17 @@ final class PowerPointFormulaPreview {
     private PowerPointFormulaPreview() {
     }
 
-    static void apply(XSLFSlide slide) {
+    private static NodeList alternatives(XSLFSlide slide) {
         Element root = (Element) slide.getXmlObject().getDomNode();
-        NodeList alternatives = root.getElementsByTagNameNS(MC, "AlternateContent");
+        return root.getElementsByTagNameNS(MC, "AlternateContent");
+    }
+
+    static boolean hasAlternateContent(XSLFSlide slide) {
+        return alternatives(slide).getLength() > 0;
+    }
+
+    static void apply(XSLFSlide slide) {
+        NodeList alternatives = alternatives(slide);
         for (int i = alternatives.getLength() - 1; i >= 0; i--) {
             Element alternative = (Element) alternatives.item(i);
             Element choice = directChild(alternative, MC, "Choice");

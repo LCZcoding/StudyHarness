@@ -23,6 +23,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -30,10 +33,45 @@ import java.util.zip.ZipOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class PowerPointPreviewTest {
+    @Test
+    void skipsBackgroundRenderingWhileAnotherPageIsBeingProcessed() throws Exception {
+        var user = UUID.randomUUID();
+        var currentId = UUID.randomUUID();
+        var nextId = UUID.randomUUID();
+        var repository = mock(StudyDocumentRepository.class);
+        var current = new StudyDocument(currentId, "current.pptx", Format.PPTX, 1, OffsetDateTime.now());
+        var next = new StudyDocument(nextId, "next.pptx", Format.PPTX, 1, OffsetDateTime.now());
+        var source = new StudyDocumentRepository.Source(current, deck(Format.PPTX));
+        var started = new CountDownLatch(1);
+        var finish = new CountDownLatch(1);
+        when(repository.findOwned(user, currentId)).thenReturn(Optional.of(current));
+        when(repository.findOwned(user, nextId)).thenReturn(Optional.of(next));
+        when(repository.findOwnedSource(user, currentId)).thenAnswer(call -> {
+            started.countDown();
+            if (!finish.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Test did not release the render");
+            return Optional.of(source);
+        });
+        var service = new StudyDocumentService(repository);
+
+        try (var worker = Executors.newFixedThreadPool(2)) {
+            var active = worker.submit(() -> service.slidePage(user, currentId, 1, false));
+            try {
+                assertThat(started.await(3, TimeUnit.SECONDS)).isTrue();
+                var background = worker.submit(() -> service.slidePage(user, nextId, 1, true));
+                assertThat(background.get(2, TimeUnit.SECONDS)).isNull();
+                verify(repository, never()).findOwnedSource(user, nextId);
+            } finally {
+                finish.countDown();
+            }
+            assertThat(active.get(5, TimeUnit.SECONDS).png()).isNotEmpty();
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(value = Format.class, names = {"PPT", "PPTX"})
     void previewRespectsPictureFlipFlags(Format format) throws IOException {
@@ -42,6 +80,7 @@ class PowerPointPreviewTest {
         var repository = mock(StudyDocumentRepository.class);
         var document = new StudyDocument(id, "slide", format, 1, OffsetDateTime.now());
         var source = new StudyDocumentRepository.Source(document, deck(format));
+        when(repository.findOwned(userId, id)).thenReturn(Optional.of(document));
         when(repository.findOwnedSource(userId, id)).thenReturn(Optional.of(source));
 
         var service = new StudyDocumentService(repository);
@@ -61,6 +100,7 @@ class PowerPointPreviewTest {
         var id = UUID.randomUUID();
         var repository = mock(StudyDocumentRepository.class);
         var document = new StudyDocument(id, "text", format, 1, OffsetDateTime.now());
+        when(repository.findOwned(userId, id)).thenReturn(Optional.of(document));
         try (SlideShow<?, ?> slides = format == Format.PPT ? new HSLFSlideShow() : new XMLSlideShow()) {
             slides.setPageSize(new Dimension(200, 180));
             var slide = slides.createSlide();
@@ -121,6 +161,7 @@ class PowerPointPreviewTest {
         var id = UUID.randomUUID();
         var repository = mock(StudyDocumentRepository.class);
         var document = new StudyDocument(id, "overflow", format, 1, OffsetDateTime.now());
+        when(repository.findOwned(userId, id)).thenReturn(Optional.of(document));
         try (SlideShow<?, ?> slides = format == Format.PPT ? new HSLFSlideShow() : new XMLSlideShow()) {
             slides.setPageSize(new Dimension(200, 130));
             var box = slides.createSlide().createTextBox();
@@ -160,19 +201,21 @@ class PowerPointPreviewTest {
     }
 
     @Test
-    void drawsEmbeddedFormulaFallbackAndReusesDocumentAcrossPreviewTextAndCrop() throws IOException {
+    void drawsEmbeddedFormulaFallbackAndReusesTheCombinedPageForTextAndCrop() throws IOException {
         var userId = UUID.randomUUID();
         var id = UUID.randomUUID();
         var repository = mock(StudyDocumentRepository.class);
         var document = new StudyDocument(id, "formula.pptx", Format.PPTX, 1, OffsetDateTime.now());
         var source = new StudyDocumentRepository.Source(document, withFormulaFallback(deck(Format.PPTX)));
+        when(repository.findOwned(userId, id)).thenReturn(Optional.of(document));
         when(repository.findOwnedSource(userId, id)).thenReturn(Optional.of(source));
         var service = new StudyDocumentService(repository);
 
-        service.text(userId, id, 1);
-        BufferedImage preview = ImageIO.read(new ByteArrayInputStream(service.preview(userId, id, 1)));
+        var slide = service.slidePage(userId, id, 1, false);
+        BufferedImage preview = ImageIO.read(new ByteArrayInputStream(slide.png()));
         assertThat(preview.getRGB(60, 90)).isEqualTo(Color.RED.getRGB());
         assertThat(preview.getRGB(240, 90)).isEqualTo(Color.BLUE.getRGB());
+        assertThat(service.text(userId, id, 1)).isEqualTo(slide.text());
 
         byte[] crop = service.visionImage(userId, id, 1, new DocumentAnchor.Region(100, 200, 300, 200));
         assertThat(ImageIO.read(new ByteArrayInputStream(crop)).getWidth()).isEqualTo(90);

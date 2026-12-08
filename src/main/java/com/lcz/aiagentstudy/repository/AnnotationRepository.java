@@ -1,5 +1,6 @@
 package com.lcz.aiagentstudy.repository;
 
+import com.lcz.aiagentstudy.exception.ForbiddenException;
 import com.lcz.aiagentstudy.model.AnnotationRow;
 import com.lcz.aiagentstudy.model.TargetType;
 import lombok.RequiredArgsConstructor;
@@ -23,7 +24,6 @@ public class AnnotationRepository {
     private static final String INSERT = """
             insert into t_annotation
                 (user_id, target_type, target_id, parent_id, block_key, quote, question, answer)
-            values (?, ?, ?, ?, ?, ?, ?, ?) returning
             """;
     private static final String COLUMNS = """
             select id, user_id, target_type, target_id, parent_id, block_key,
@@ -73,7 +73,18 @@ public class AnnotationRepository {
     }
 
     public AnnotationEntity insertReturning(UUID userId, NewAnnotation cmd) {
-        return jdbcTemplate.queryForObject(INSERT + "*", ENTITY_MAPPER,
+        if (cmd.targetType() == TargetType.DOCUMENT) {
+            // The document can be deleted while the model is answering. Lock the owned row until this insert commits.
+            return jdbcTemplate.query(INSERT + """
+                    select document.user_id, 'DOCUMENT', cast(document.id as text), ?, ?, ?, ?, ?
+                    from t_study_document document where document.user_id = ? and document.id = ?
+                    for key share of document
+                    returning *
+                    """, ENTITY_MAPPER, cmd.parentId(), cmd.blockKey(), cmd.quote(), cmd.question(), cmd.answer(),
+                    userId, UUID.fromString(cmd.targetId())).stream().findFirst()
+                    .orElseThrow(() -> new ForbiddenException("资料不存在或无权访问"));
+        }
+        return jdbcTemplate.queryForObject(INSERT + "values (?, ?, ?, ?, ?, ?, ?, ?) returning *", ENTITY_MAPPER,
                 userId, cmd.targetType().name(), cmd.targetId(), cmd.parentId(),
                 cmd.blockKey(), cmd.quote(), cmd.question(), cmd.answer());
     }
