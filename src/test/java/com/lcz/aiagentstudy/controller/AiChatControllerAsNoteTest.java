@@ -3,6 +3,7 @@ package com.lcz.aiagentstudy.controller;
 import com.lcz.aiagentstudy.constant.SessionKeys;
 import com.lcz.aiagentstudy.model.ChatEvent;
 import com.lcz.aiagentstudy.service.ChatService;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -33,6 +34,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * <p>重点守的是**老前端不发这个字段**的情形：DTO 用 {@code Boolean} 就是为它准备的，
  * 若哪天有人图省事改成 {@code boolean} 或在校验里直接拆箱，这条用例会立刻红。
  */
+@Tag("configured-services")
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional

@@ -30,6 +30,8 @@
         <java.version>21</java.version>
         <spring-ai.version>1.1.0</spring-ai.version>
         <poi.version>6.0.0</poi.version>
+        <test.groups></test.groups>
+        <test.excluded-groups>configured-services | postgres</test.excluded-groups>
     </properties>
     <!-- Spring AI BOM -->
     <dependencyManagement>
@@ -244,6 +246,15 @@
     <build>
         <plugins>
             <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <groups>${test.groups}</groups>
+                    <excludedGroups>${test.excluded-groups}</excludedGroups>
+                    <failIfNoTests>true</failIfNoTests>
+                </configuration>
+            </plugin>
+            <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
             </plugin>
@@ -285,5 +296,22 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <id>postgres-tests</id>
+            <properties>
+                <test.groups>postgres</test.groups>
+                <test.excluded-groups>configured-services</test.excluded-groups>
+            </properties>
+        </profile>
+        <profile>
+            <id>configured-tests</id>
+            <properties>
+                <test.groups>configured-services</test.groups>
+                <test.excluded-groups>postgres</test.excluded-groups>
+            </properties>
+        </profile>
+    </profiles>
 
 </project>

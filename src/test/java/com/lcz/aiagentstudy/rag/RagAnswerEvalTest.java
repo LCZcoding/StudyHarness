@@ -48,6 +48,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  * 语义层不硬断言，数字写进 target/rag-eval/answer-baseline.md 供人工复审。
  * 关注两个数：带 RAG 的覆盖率（应显著高），以及带/不带 RAG 的配对增量。
  */
+@Tag("configured-services")
 @SpringBootTest(properties = "app.pgvector.enabled=true")
 @Tag("slow")
 class RagAnswerEvalTest {

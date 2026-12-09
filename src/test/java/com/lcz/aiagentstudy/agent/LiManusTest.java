@@ -1,10 +1,12 @@
 package com.lcz.aiagentstudy.agent;
 
 import jakarta.annotation.Resource;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
+@Tag("configured-services")
 @SpringBootTest
 class LiManusTest {
     @Resource

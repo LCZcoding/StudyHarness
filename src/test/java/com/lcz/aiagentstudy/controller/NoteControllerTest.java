@@ -1,6 +1,7 @@
 package com.lcz.aiagentstudy.controller;
 
 import com.lcz.aiagentstudy.constant.SessionKeys;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,6 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * <p>本类不涉及模型调用，不需要 {@code @MockitoBean}。
  */
+@Tag("configured-services")
 @SpringBootTest
 @AutoConfigureMockMvc
 class NoteControllerTest {

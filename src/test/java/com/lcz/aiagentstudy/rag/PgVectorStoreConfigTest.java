@@ -2,6 +2,7 @@ package com.lcz.aiagentstudy.rag;
 
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.document.Document;
@@ -13,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 
 
+@Tag("configured-services")
 @SpringBootTest
 @Slf4j
 class PgVectorStoreConfigTest {

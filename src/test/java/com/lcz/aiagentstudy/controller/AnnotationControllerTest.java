@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lcz.aiagentstudy.constant.SessionKeys;
 import com.lcz.aiagentstudy.repository.AnnotationRepository;
 import com.lcz.aiagentstudy.model.TargetType;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
@@ -41,6 +42,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * T006 测试：批注四接口的 MockMvc 端到端。真实 HTTP → 真实库（类上 @Transactional 回滚），
  * 模型用 @MockitoBean 顶掉，不发真实请求。覆盖 TC-03 / TC-04 / TC-05 / TC-06 的 HTTP 面。
  */
+@Tag("configured-services")
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional

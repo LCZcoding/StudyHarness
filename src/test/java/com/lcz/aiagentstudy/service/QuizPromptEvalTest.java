@@ -1,5 +1,6 @@
 package com.lcz.aiagentstudy.service;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
@@ -28,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 语义层不硬断言，只写进 target/quiz-eval-report.md 由人工复审。
  * 人工把报告看几轮后，等 AI 判定与人工结论稳定一致，再把语义层升级成断言。
  */
+@Tag("configured-services")
 @SpringBootTest
 class QuizPromptEvalTest {
 

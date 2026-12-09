@@ -1,6 +1,7 @@
 package com.lcz.aiagentstudy.rag;
 
 import jakarta.annotation.Resource;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -17,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * RAG 评测：用固定语料 + userId 过滤，检查 topK=5 是否命中预期文档。
  * 用完把测试向量删掉，避免污染真实资料的检索结果。
  */
+@Tag("configured-services")
 @SpringBootTest(properties = "app.pgvector.enabled=true")
 class RagEvalTest {
 

@@ -1,5 +1,6 @@
 package com.lcz.aiagentstudy.service;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -23,6 +24,7 @@ import static org.mockito.Mockito.when;
  * <p>做法：mock 掉 ChatModel 让它抛异常，走一次真实的 {@link PracticeService#guide}；
  * 与「模型答得好不好」无关，只验证 try/catch → recordFailure → t_ai_call 这条线接上了。
  */
+@Tag("configured-services")
 @SpringBootTest
 @Transactional // 跑完回滚，不脏库
 class FailedCallRecordingTest {

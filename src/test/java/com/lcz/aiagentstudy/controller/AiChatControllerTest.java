@@ -2,6 +2,7 @@ package com.lcz.aiagentstudy.controller;
 
 import com.lcz.aiagentstudy.app.LoveApp;
 import com.lcz.aiagentstudy.constant.SessionKeys;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -18,6 +19,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+@Tag("configured-services")
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional // 跑完自动回滚，不脏库

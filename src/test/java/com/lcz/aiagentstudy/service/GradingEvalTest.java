@@ -1,6 +1,7 @@
 package com.lcz.aiagentstudy.service;
 
 import jakarta.annotation.Resource;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
@@ -14,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 以及这个 verdict 是否与人工标注一致。
  * 跑一次 = 6 条 × 3 次 = 18 次模型调用，别在每次构建里跑。
  */
+@Tag("configured-services")
 @SpringBootTest
 class GradingEvalTest {
 

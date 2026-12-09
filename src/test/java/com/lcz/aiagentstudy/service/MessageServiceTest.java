@@ -3,6 +3,7 @@ package com.lcz.aiagentstudy.service;
 import com.lcz.aiagentstudy.model.MessageRole;
 import com.lcz.aiagentstudy.model.MessageRow;
 import com.lcz.aiagentstudy.model.MessageType;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -17,6 +18,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@Tag("configured-services")
 @SpringBootTest
 @Transactional // 跑完自动回滚，不脏库
 class MessageServiceTest {

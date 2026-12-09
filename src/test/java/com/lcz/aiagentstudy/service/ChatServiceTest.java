@@ -2,6 +2,7 @@ package com.lcz.aiagentstudy.service;
 
 import com.lcz.aiagentstudy.app.LoveApp;
 import com.lcz.aiagentstudy.model.ChatEvent;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,6 +34,7 @@ import static org.mockito.Mockito.when;
  * 用的是另一条连接。测试事务里的未提交数据它看不见（外键当场报 23503），它插入的行也不会被
  * 测试回滚。所以改成显式建数据 + {@code @AfterEach} 手动清理。
  */
+@Tag("configured-services")
 @SpringBootTest
 class ChatServiceTest {
 

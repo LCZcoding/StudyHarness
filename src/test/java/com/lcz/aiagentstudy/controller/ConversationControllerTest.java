@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lcz.aiagentstudy.constant.ConversationKeys;
 import com.lcz.aiagentstudy.constant.SessionKeys;
 import com.lcz.aiagentstudy.service.MessageService;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+@Tag("configured-services")
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional // 跑完自动回滚，不脏库

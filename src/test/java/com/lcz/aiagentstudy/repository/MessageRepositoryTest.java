@@ -2,6 +2,7 @@ package com.lcz.aiagentstudy.repository;
 
 import com.lcz.aiagentstudy.model.MessageRow;
 import com.lcz.aiagentstudy.model.MessageType;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -18,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * T004 集成测试：打真实库（t_message.type / updated_at 已由 T001 迁移放宽 / 补齐），类上 @Transactional 自动回滚。
  * 覆盖 MessageRepository 的 V2 三件事：历史消息带 type（TC-08）、NOTE 跨两层归属、笔记读与改。
  */
+@Tag("configured-services")
 @SpringBootTest
 @Transactional
 class MessageRepositoryTest {

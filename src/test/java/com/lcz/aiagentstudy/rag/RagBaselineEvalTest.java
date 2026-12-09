@@ -46,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  * 指标：Recall@1/@3/@5 与 MRR，按总体 / 题型 / 文档分组。
  * 首跑只记录数字、不设硬阈值；报告写 target/rag-eval/，不进 git。
  */
+@Tag("configured-services")
 @SpringBootTest(properties = "app.pgvector.enabled=true")
 @Tag("rag-eval")
 class RagBaselineEvalTest {

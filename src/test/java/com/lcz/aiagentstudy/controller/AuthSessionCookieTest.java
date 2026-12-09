@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(classes = AuthSessionCookieTest.Fixture.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "spring.profiles.active=auth-cookie-test")
+        properties = {"spring.profiles.active=auth-cookie-test", "server.address=127.0.0.1"})
 class AuthSessionCookieTest {
     private static final UUID USER_ID = UUID.fromString("aefe0326-aeea-4217-9193-be7a573aa7f2");
     private static final long IDLE_SECONDS = Duration.ofDays(15).toSeconds();

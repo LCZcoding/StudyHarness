@@ -1,6 +1,7 @@
 package com.lcz.aiagentstudy.repository;
 
 import com.lcz.aiagentstudy.model.ConversationMode;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -11,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
 
+@Tag("configured-services")
 @SpringBootTest
 @Transactional   // 关键：测试类上时跑完自动回滚
 class ConversationRepositoryTest {

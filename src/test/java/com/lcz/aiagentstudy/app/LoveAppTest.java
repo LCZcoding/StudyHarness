@@ -1,6 +1,7 @@
 package com.lcz.aiagentstudy.app;
 
 import jakarta.annotation.Resource;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -10,6 +11,7 @@ import java.util.UUID;
 /**
  * {@link LoveApp} 的集成测试，验证多轮对话的会话记忆功能。
  */
+@Tag("configured-services")
 @SpringBootTest
 class LoveAppTest {
 

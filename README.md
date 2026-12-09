@@ -416,6 +416,35 @@ curl -c cookie.txt -X POST http://localhost:8123/api/auth/login \
 curl -b cookie.txt http://localhost:8123/api/conversations
 ```
 
+### 6. 自动化测试
+
+GitHub Actions 在新建或更新 PR、推送到 `master` 时运行 Java 测试、PostgreSQL 集成测试和前端检查。Java 和浏览器测试失败时可以从对应任务下载测试报告。
+
+**日常回归**使用 Java 21、Maven 和 Node.js 22.20+。在仓库根目录运行 Maven，前端命令在 `ai-agent-frontend` 下运行。
+
+```bash
+mvn test
+cd ai-agent-frontend
+npm ci
+npm test
+npm run build
+npx playwright install --only-shell chromium
+npm run test:browser
+```
+
+Maven 自动发现 `src/test/java` 下命名为 `*Test.java` 的日常用例。`npm test` 自动发现 `scripts/verify-*.mjs`，`npm run test:browser` 从 `tests/browser` 发现 Playwright 用例。浏览器用例使用构建后的前端和模拟接口，可直接在本地运行。
+
+**PostgreSQL 集成测试**使用独立的 PostgreSQL 16 测试库。集成测试会执行 `db/schema.sql` 建表，每个用例结束后回滚测试数据。CI 为这一步启动临时数据库。本地可在仓库根目录通过 PowerShell 指定测试库。
+
+```powershell
+$env:STUDY_TEST_DB_URL = 'jdbc:postgresql://127.0.0.1:55432/study_test'
+$env:STUDY_TEST_DB_USER = 'study_test'
+$env:STUDY_TEST_DB_PASSWORD = 'study_test'
+mvn -Ppostgres-tests test
+```
+
+纯 PostgreSQL 集成用例使用 `@Tag("postgres")`。需要完整应用配置的旧集成测试、工具演示和模型评测使用 `@Tag("configured-services")`，根据用例配置 `application-local.yml` 后按类执行，例如 `mvn -Pconfigured-tests -Dtest=RagEvalTest test`。
+
 ---
 
 ## 十、观测

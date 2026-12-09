@@ -4,6 +4,7 @@ import com.lcz.aiagentstudy.exception.ForbiddenException;
 import com.lcz.aiagentstudy.model.AnnotationRow;
 import com.lcz.aiagentstudy.model.StudyDocument;
 import com.lcz.aiagentstudy.model.TargetType;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -20,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * T003 集成测试：打真实库（t_annotation 已在 T001 建好），类上 @Transactional 跑完自动回滚。
  * 覆盖 9 个方法，外加 I1/I2/I4 相关不变量：父先于子、归属隔离、链深、级联删除。
  */
+@Tag("configured-services")
 @SpringBootTest
 @Transactional
 class AnnotationRepositoryTest {

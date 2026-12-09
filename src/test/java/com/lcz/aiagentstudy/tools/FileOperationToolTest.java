@@ -1,11 +1,13 @@
 package com.lcz.aiagentstudy.tools;
 
 import lombok.extern.slf4j.Slf4j;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
+@Tag("configured-services")
 @SpringBootTest
 @Slf4j
 public class FileOperationToolTest {

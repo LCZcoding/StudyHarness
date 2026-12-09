@@ -6,6 +6,7 @@ import com.lcz.aiagentstudy.model.AnnotationRow;
 import com.lcz.aiagentstudy.model.TargetType;
 import com.lcz.aiagentstudy.repository.AnnotationRepository;
 import com.lcz.aiagentstudy.repository.MessageRepository;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -37,6 +38,7 @@ import static org.mockito.Mockito.when;
  * 打真实库但类上 @Transactional 回滚。
  * 相比旧版：NOTE 归属与全文改由 T004 的 MessageRepository 提供，Service 内不再有 SQL。
  */
+@Tag("configured-services")
 @SpringBootTest
 @Transactional
 class AnnotationServiceTest {
